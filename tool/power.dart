@@ -76,7 +76,7 @@ Future<void> main() async {
         await Future<void>.delayed(period);
       } else {
         while (DateTime.now().difference(start) < period) {
-          made += (await speech.synthesize(text, 3, wave)).seconds;
+          made += (await speech.synthesize(text, 3, wave))!.seconds;
         }
       }
       final end = DateTime.now();

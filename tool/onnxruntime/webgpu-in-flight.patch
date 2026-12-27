@@ -1,0 +1,55 @@
+diff --git a/onnxruntime/core/providers/webgpu/webgpu_context.cc b/onnxruntime/core/providers/webgpu/webgpu_context.cc
+index abf57ba..c999888 100644
+--- a/onnxruntime/core/providers/webgpu/webgpu_context.cc
++++ b/onnxruntime/core/providers/webgpu/webgpu_context.cc
+@@ -4,6 +4,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <chrono>
++#include <cstdlib>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+@@ -1541,6 +1542,22 @@ Status WebGpuContext::Flush(const webgpu::BufferManager& buffer_mgr,
+   }
+   auto command_buffer = recording.command_encoder.Finish();
+   device_queue_.Submit(1, &command_buffer);
++  // Keep only a little work queued, so that a run can be terminated quickly
++  // and other programs get their turn. 0 or unset means no limit.
++  static const size_t max_in_flight = [] {
++    const char* value = std::getenv("ORT_WEBGPU_MAX_IN_FLIGHT");
++    return value ? static_cast<size_t>(std::strtoul(value, nullptr, 10)) : size_t{0};
++  }();
++  if (max_in_flight > 0) {
++    recording.in_flight.push_back(device_queue_.OnSubmittedWorkDone(
++        wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) noexcept {}));
++    while (recording.in_flight.size() >= max_in_flight) {
++      const auto oldest = recording.in_flight.front();
++      recording.in_flight.pop_front();
++      const Status waited = Wait(oldest);
++      if (status.IsOK()) status = waited;
++    }
++  }
+   refresh_pending_buffers();
+ #if defined(_WIN32) && defined(ENABLE_D3D12_FILE_LOADING)
+   std::vector<std::function<void()>> pending_release_callbacks;
+diff --git a/onnxruntime/core/providers/webgpu/webgpu_context.h b/onnxruntime/core/providers/webgpu/webgpu_context.h
+index 2b8bd33..63d6c09 100644
+--- a/onnxruntime/core/providers/webgpu/webgpu_context.h
++++ b/onnxruntime/core/providers/webgpu/webgpu_context.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <deque>
+ #include <functional>
+ #include <memory>
+ #include <mutex>
+@@ -151,6 +152,7 @@ struct CommandRecordingState {
+   wgpu::CommandEncoder command_encoder;
+   wgpu::ComputePassEncoder compute_pass_encoder;
+   uint32_t num_pending_dispatches = 0;
++  std::deque<wgpu::Future> in_flight;  // submitted work that may still be running
+   // Concurrent allocator frees inspect only this flag, never the encoders or deferred dispatches.
+   // BufferManager clears it under its cache lock after submission or abandonment.
+   std::atomic<bool> has_unsubmitted_work{false};

@@ -1,0 +1,6 @@
+VERS_1.28.2 {
+  global:
+    OrtGetApiBase;
+    hearsay_gpu_*;
+  local: *;
+};

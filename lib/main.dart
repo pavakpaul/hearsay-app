@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'gpu.dart';
 import 'model.dart';
 import 'player.dart';
 import 'reader.dart';
@@ -16,6 +17,15 @@ Future<void> main() async {
   const MethodChannel('hearsay/selection').setMethodCallHandler((call) async {
     if (call.method == 'read') unawaited(reader.read(call.arguments as String));
   });
+  const screen = MethodChannel('hearsay/screen');
+  screen.setMethodCallHandler((call) async {
+    if (call.method == 'changed') reader.screenChanged(call.arguments as bool);
+  });
+  try {
+    reader.screenChanged(await screen.invokeMethod<bool>('isOn') ?? true);
+  } on MissingPluginException {
+    // Then the GPU isn't used.
+  }
   runApp(HearsayApp(reader));
 }
 
@@ -54,14 +64,16 @@ class _HomePageState extends State<HomePage> {
 
   Reader get _reader => widget.reader;
 
-  void _choose({KokoroModel? model, int? threads, int? voice}) => setState(() {
-    final now = _reader.options;
-    _reader.options = (
-      model: model ?? now.model,
-      threads: threads ?? now.threads,
-      voice: voice ?? now.voice,
-    );
-  });
+  void _choose({KokoroModel? model, int? threads, int? voice, bool? gpu}) =>
+      setState(() {
+        final now = _reader.options;
+        _reader.options = (
+          model: model ?? now.model,
+          threads: threads ?? now.threads,
+          voice: voice ?? now.voice,
+          gpu: gpu ?? now.gpu,
+        );
+      });
 
   void _showText() {
     final text = _reader.text.value;
@@ -225,6 +237,16 @@ class _HomePageState extends State<HomePage> {
             ],
             onSelected: (voice) => _choose(voice: voice),
           ),
+          if (Gpu.instance != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Save battery when the screen is off'),
+              subtitle: const Text(
+                'Uses the GPU. Downloads ${GpuModel.size} the first time.',
+              ),
+              value: _reader.options.gpu,
+              onChanged: status.busy ? null : (value) => _choose(gpu: value),
+            ),
         ],
       ),
     ),

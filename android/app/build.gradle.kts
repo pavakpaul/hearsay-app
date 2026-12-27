@@ -4,6 +4,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Built by tool/onnxruntime/build.sh. Without it, the app has no GPU setting.
+val gpuRuntime = file("src/main/jniLibs/arm64-v8a/libonnxruntime_webgpu.so").exists()
+
 android {
     namespace = "io.github.pavakpaul.hearsay"
     compileSdk = flutter.compileSdkVersion
@@ -29,10 +32,21 @@ android {
         versionName = flutter.versionName
     }
 
+    if (gpuRuntime) {
+        defaultConfig {
+            minSdk = maxOf(28, flutter.minSdkVersion) // what our ONNX Runtime is built for
+            externalNativeBuild.cmake.arguments += "-DANDROID_STL=c++_static"
+            ndk.abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild.cmake.path = file("src/main/cpp/CMakeLists.txt")
+    }
+
     // Plugins bring libraries for every processor, but the app is built for arm64 only.
     packaging {
         jniLibs {
             excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            // Ours replaces the one from sherpa_onnx, and passes work on to our ONNX Runtime.
+            if (gpuRuntime) pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
         }
     }
 

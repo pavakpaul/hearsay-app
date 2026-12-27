@@ -22,7 +22,11 @@ Future<void> main(List<String> args) async {
     'Hello from Hearsay. It reads a Reddit post aloud. Dr. Smith likes ffmpeg and Xiaomi phones.',
   );
   for (final (i, chunk) in chunks.indexed) {
-    final clip = await speech.synthesize(chunk, 3, '${root.path}/bench-$i.wav');
+    final clip = (await speech.synthesize(
+      chunk,
+      3,
+      '${root.path}/bench-$i.wav',
+    ))!;
     stdout.writeln(
       '${(clip.seconds / clip.took).toStringAsFixed(2)}x, ${clip.seconds.toStringAsFixed(1)} s: $chunk',
     );

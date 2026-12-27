@@ -9,11 +9,17 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'gpu.dart';
 import 'model.dart';
 import 'speech.dart';
 import 'text.dart';
 
-typedef ReadingOptions = ({KokoroModel model, int threads, int voice});
+typedef ReadingOptions = ({
+  KokoroModel model,
+  int threads,
+  int voice,
+  bool gpu, // while the screen is off
+});
 
 /// What the screen shows.
 @immutable
@@ -83,11 +89,16 @@ class Reader extends BaseAudioHandler {
     model: KokoroModel.full,
     threads: 6,
     voice: voices.values.first,
+    gpu: false,
   );
 
   final _player = AudioPlayer();
   Speech? _speech;
   EngineOptions? _loaded;
+  Speech? _gpuSpeech;
+  EngineOptions? _gpuLoaded;
+  String? _gpuProblem; // until the app restarts
+  var _screenOn = true;
 
   var _run = 0; // changes when reading starts or stops
   Future<void> _last = Future.value(); // the previous reading, until it ends
@@ -96,6 +107,12 @@ class Reader extends BaseAudioHandler {
   var _started = false; // the player has something to play
   var _allMade = false;
   final _seconds = <double>[]; // the length of each part
+
+  /// The GPU makes the phone lag, so it only works while the screen is off.
+  void screenChanged(bool on) {
+    _screenOn = on;
+    Gpu.instance?.stop(on);
+  }
 
   void _show(String message, {double? progress, String? results}) {
     status.value = ReadingStatus(
@@ -226,7 +243,7 @@ class Reader extends BaseAudioHandler {
       if (chunks.isNotEmpty) {
         await _load(options, stopped);
         if (stopped()) return;
-        await _speak(chunks, options.voice, run);
+        await _speak(chunks, options, run);
         if (stopped()) return;
       }
       await _halt();
@@ -249,6 +266,19 @@ class Reader extends BaseAudioHandler {
         progress: done,
       );
     });
+    if (options.gpu) {
+      await GpuModel.install(root, (done) {
+        if (stopped()) return;
+        _show(
+          done == null
+              ? 'Checking the GPU model…'
+              : 'Downloading the GPU model (${GpuModel.size}), ${(done * 100).round()}%',
+          progress: done,
+        );
+      });
+    } else {
+      await _closeGpu(); // frees its memory
+    }
     final wanted = engineOptions(model, root, threads: options.threads);
     if (stopped() || _loaded == wanted) return;
     _show('Loading the voice model…');
@@ -257,6 +287,35 @@ class Reader extends BaseAudioHandler {
     _loaded = null;
     _speech = await Speech.start(wanted);
     _loaded = wanted;
+  }
+
+  Future<void> _closeGpu() async {
+    final speech = _gpuSpeech;
+    _gpuSpeech = null;
+    _gpuLoaded = null;
+    await speech?.stop();
+  }
+
+  /// Makes speech on the GPU. Returns null if the CPU has to do it.
+  Future<Clip?> _makeOnGpu(
+    String text,
+    ReadingOptions options,
+    String path,
+  ) async {
+    if (!options.gpu || _screenOn || _gpuProblem != null) return null;
+    try {
+      final root = await getApplicationSupportDirectory();
+      final wanted = gpuOptions(options.model, root);
+      if (_gpuLoaded != wanted) {
+        await _closeGpu();
+        _gpuSpeech = await Speech.start(wanted);
+        _gpuLoaded = wanted;
+      }
+      return await _gpuSpeech!.synthesize(text, options.voice, path);
+    } catch (error) {
+      _gpuProblem = '$error';
+      return null;
+    }
   }
 
   /// Seconds of speech that are ready but not yet spoken.
@@ -268,7 +327,11 @@ class Reader extends BaseAudioHandler {
     return max(0, rest.fold(0.0, (sum, s) => sum + s) - position);
   }
 
-  Future<void> _speak(List<String> chunks, int voice, int run) async {
+  Future<void> _speak(
+    List<String> chunks,
+    ReadingOptions options,
+    int run,
+  ) async {
     bool stopped() => run != _run;
     final speech = _speech!;
     final folder = Directory(
@@ -278,14 +341,17 @@ class Reader extends BaseAudioHandler {
     folder.createSync(recursive: true);
 
     final ready = <AudioSource>[]; // before playback starts
-    var made = 0.0, took = 0.0, first = 0.0, gaps = 0;
+    var made = 0.0, took = 0.0, first = 0.0, gaps = 0, onGpu = 0;
     for (final (i, chunk) in chunks.indexed) {
       while (!stopped() && _ahead > _stayAhead) {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
       if (stopped()) return;
       final path = p.join(folder.path, '$run-$i.wav');
-      final clip = await speech.synthesize(chunk, voice, path);
+      var clip = await _makeOnGpu(chunk, options, path);
+      if (stopped()) return;
+      if (clip != null) onGpu++;
+      clip ??= (await speech.synthesize(chunk, options.voice, path))!;
       if (stopped()) return;
       made += clip.seconds;
       took += clip.took;
@@ -319,7 +385,9 @@ class Reader extends BaseAudioHandler {
             '${made.toStringAsFixed(1)} s of speech made in ${took.toStringAsFixed(1)} s\n'
             'First part took ${first.toStringAsFixed(1)} s, loading ${speech.loadTime.toStringAsFixed(1)} s\n'
             'Pauses to wait for speech: $gaps\n'
-            '${_loaded!.modelFile}, ${_loaded!.threads} threads',
+            '${_loaded!.modelFile}, ${_loaded!.threads} threads'
+            '${options.gpu ? '\nParts made on the GPU: $onGpu' : ''}'
+            '${_gpuProblem == null ? '' : '\n$_gpuProblem'}',
       );
       _publish();
     }

@@ -1,0 +1,42 @@
+--- a/src/dawn/native/vulkan/DeviceVk.cpp
++++ b/src/dawn/native/vulkan/DeviceVk.cpp
+@@ -28,6 +28,8 @@
+ #include "src/dawn/native/vulkan/DeviceVk.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <string_view>
+ #include <utility>
+ 
+ #include "absl/cleanup/cleanup.h"
+@@ -769,6 +771,30 @@
+         queuesToRequest.push_back(queueCreateInfo);
+     }
+ 
++    // Lets the screen and other programs go first, where the driver supports it.
++    VkDeviceQueueGlobalPriorityCreateInfoEXT lowPriority = {};
++    if (const char* wanted = std::getenv("DAWN_VULKAN_LOW_PRIORITY"); wanted && *wanted == '1') {
++        uint32_t count = 0;
++        std::vector<VkExtensionProperties> available;
++        if (fn.EnumerateDeviceExtensionProperties(vkPhysicalDevice, nullptr, &count, nullptr) ==
++            VK_SUCCESS) {
++            available.resize(count);
++            if (fn.EnumerateDeviceExtensionProperties(vkPhysicalDevice, nullptr, &count,
++                                                      available.data()) != VK_SUCCESS) {
++                available.clear();
++            }
++        }
++        for (const VkExtensionProperties& extension : available) {
++            if (std::string_view(extension.extensionName) == VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME) {
++                extensionNames.push_back(VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
++                lowPriority.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT;
++                lowPriority.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT;
++                queuesToRequest[0].pNext = &lowPriority;
++                break;
++            }
++        }
++    }
++
+     features2.features = usedKnobs.features;
+ 
+     VkDeviceCreateInfo createInfo;

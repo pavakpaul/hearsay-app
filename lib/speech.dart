@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart';
 
+import 'gpu.dart';
 import 'model.dart';
 
 /// English voices, with their numbers in the model.
@@ -18,7 +20,12 @@ const voices = {
   'Puck': 18,
 };
 
-typedef EngineOptions = ({String folder, String modelFile, int threads});
+typedef EngineOptions = ({
+  String folder,
+  String modelFile,
+  int threads,
+  bool gpu,
+});
 
 EngineOptions engineOptions(
   KokoroModel model,
@@ -28,6 +35,15 @@ EngineOptions engineOptions(
   folder: model.directory(root).path,
   modelFile: model.file,
   threads: threads,
+  gpu: false,
+);
+
+/// The GPU has its own version of the model, but shares the other files.
+EngineOptions gpuOptions(KokoroModel model, Directory root) => (
+  folder: model.directory(root).path,
+  modelFile: GpuModel.file(root).path,
+  threads: 2, // for the few steps that the GPU can't do
+  gpu: true,
 );
 
 typedef Clip = ({double seconds, double took});
@@ -56,12 +72,13 @@ class Speech {
     throw StateError('Kokoro did not start: ${(first as List).first}');
   }
 
-  /// Writes [text] as speech to the WAV file [path].
-  Future<Clip> synthesize(String text, int voice, String path) async {
+  /// Writes [text] as speech to the WAV file [path]. Returns null if the CPU
+  /// has to do it, because the GPU was stopped or made broken sound.
+  Future<Clip?> synthesize(String text, int voice, String path) async {
     final reply = ReceivePort();
     _requests.send((text, voice, path, reply.sendPort));
     final result = await reply.first;
-    if (result is Clip) return result;
+    if (result is Clip?) return result;
     throw StateError('$result');
   }
 
@@ -78,7 +95,15 @@ Future<void> _run((SendPort, EngineOptions) start) async {
   final (replies, options) = start;
   final clock = Stopwatch()..start();
   initBindings();
+  final gpu = options.gpu ? Gpu.instance! : null;
+  gpu?.use(true);
   final tts = openKokoro(options);
+  gpu?.use(false);
+  if (gpu != null && gpu.takeResult() != GpuResult.done) {
+    final why = gpu.message;
+    tts.free();
+    throw StateError('The GPU did not start: $why');
+  }
   final requests = ReceivePort();
   replies.send((requests.sendPort, clock.elapsedMicroseconds / 1e6));
   await for (final request in requests) {
@@ -89,10 +114,23 @@ Future<void> _run((SendPort, EngineOptions) start) async {
       clock.reset();
       final audio = tts.generate(text: text, sid: voice);
       final took = clock.elapsedMicroseconds / 1e6;
+      switch (gpu?.takeResult()) {
+        case GpuResult.stopped:
+          reply.send(null);
+          continue;
+        case GpuResult.failed:
+          throw StateError('The GPU failed: ${gpu!.message}');
+        case GpuResult.done || null:
+      }
+      // Half precision can go wrong. Then the CPU makes this part instead.
+      if (gpu != null && audio.samples.any((sample) => !sample.isFinite)) {
+        reply.send(null);
+        continue;
+      }
       if (audio.samples.isEmpty) throw StateError('Kokoro made no sound.');
       final written = writeWave(
         filename: path,
-        samples: audio.samples,
+        samples: gpu == null ? audio.samples : _quieter(audio.samples),
         sampleRate: audio.sampleRate,
       );
       if (!written) throw StateError('Could not save the speech.');
@@ -108,6 +146,10 @@ Future<void> _run((SendPort, EngineOptions) start) async {
   tts.free();
   requests.close();
 }
+
+/// The GPU's version of the model is about 2 dB louder than the others.
+Float32List _quieter(Float32List samples) =>
+    Float32List.fromList([for (final sample in samples) sample * 0.805]);
 
 OfflineTts openKokoro(EngineOptions options) {
   String file(String name) => p.join(options.folder, name);
