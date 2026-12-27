@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +11,12 @@ import 'text.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(HearsayApp(await Reader.start()));
+  final reader = await Reader.start();
+  // Text selected in another app is read without opening this one.
+  const MethodChannel('hearsay/selection').setMethodCallHandler((call) async {
+    if (call.method == 'read') unawaited(reader.read(call.arguments as String));
+  });
+  runApp(HearsayApp(reader));
 }
 
 class HearsayApp extends StatelessWidget {
@@ -45,19 +52,34 @@ class _HomePageState extends State<HomePage> {
         'Share a Reddit post with the app, or paste some text here.',
   );
 
-  var _model = KokoroModel.full;
-  var _threads = 6;
-  var _voice = voices.keys.first;
+  Reader get _reader => widget.reader;
+
+  void _choose({KokoroModel? model, int? threads, int? voice}) => setState(() {
+    final now = _reader.options;
+    _reader.options = (
+      model: model ?? now.model,
+      threads: threads ?? now.threads,
+      voice: voice ?? now.voice,
+    );
+  });
+
+  void _showText() {
+    final text = _reader.text.value;
+    if (text.isNotEmpty && text != _text.text) _text.text = text;
+  }
 
   @override
   void initState() {
     super.initState();
+    _reader.text.addListener(_showText);
+    _showText();
     _share.setMethodCallHandler((_) => _takeShared());
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
   }
 
   @override
   void dispose() {
+    _reader.text.removeListener(_showText);
     _text.dispose();
     super.dispose();
   }
@@ -82,7 +104,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _open(Uri link) async {
-    await widget.reader.stop();
+    await _reader.stop();
     if (!mounted) return;
     final found = await Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => PageReader(link)));
@@ -96,16 +118,12 @@ class _HomePageState extends State<HomePage> {
     if (link != null && _text.text.trim() == link.toString()) {
       return _open(link);
     }
-    await widget.reader.read(_text.text, (
-      model: _model,
-      threads: _threads,
-      voice: voices[_voice]!,
-    ));
+    await _reader.read(_text.text);
   }
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: widget.reader.status,
+    valueListenable: _reader.status,
     builder: (context, status, _) => _screen(context, status),
   );
 
@@ -132,8 +150,8 @@ class _HomePageState extends State<HomePage> {
                   onPressed: !status.busy
                       ? _read
                       : status.paused
-                      ? widget.reader.play
-                      : widget.reader.pause,
+                      ? _reader.play
+                      : _reader.pause,
                   icon: Icon(
                     !status.busy
                         ? Icons.volume_up
@@ -152,7 +170,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(width: 12),
               OutlinedButton(
-                onPressed: status.busy ? widget.reader.stop : null,
+                onPressed: status.busy ? _reader.stop : null,
                 child: const Text('Stop'),
               ),
             ],
@@ -178,10 +196,10 @@ class _HomePageState extends State<HomePage> {
                   label: Text('${model.label} (${model.size})'),
                 ),
             ],
-            selected: {_model},
+            selected: {_reader.options.model},
             onSelectionChanged: status.busy
                 ? null
-                : (value) => setState(() => _model = value.first),
+                : (value) => _choose(model: value.first),
           ),
           const SizedBox(height: 12),
           Text('CPU threads', style: Theme.of(context).textTheme.labelLarge),
@@ -191,21 +209,21 @@ class _HomePageState extends State<HomePage> {
               ButtonSegment(value: 4, label: Text('4')),
               ButtonSegment(value: 6, label: Text('6')),
             ],
-            selected: {_threads},
+            selected: {_reader.options.threads},
             onSelectionChanged: status.busy
                 ? null
-                : (value) => setState(() => _threads = value.first),
+                : (value) => _choose(threads: value.first),
           ),
           const SizedBox(height: 12),
           DropdownMenu(
             label: const Text('Voice'),
-            initialSelection: _voice,
+            initialSelection: _reader.options.voice,
             enabled: !status.busy,
             dropdownMenuEntries: [
-              for (final name in voices.keys)
-                DropdownMenuEntry(value: name, label: name),
+              for (final MapEntry(key: name, value: voice) in voices.entries)
+                DropdownMenuEntry(value: voice, label: name),
             ],
-            onSelected: (name) => setState(() => _voice = name ?? _voice),
+            onSelected: (voice) => _choose(voice: voice),
           ),
         ],
       ),

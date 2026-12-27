@@ -6,7 +6,7 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-/** Passes text from the share menu and the text selection menu to the app. */
+/** Passes text from the share menu to the app. */
 class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
     private var waiting: String? = null
@@ -40,9 +40,6 @@ class MainActivity : AudioServiceActivity() {
         channel?.invokeMethod("arrived", null) // The app then takes it.
     }
 
-    private fun textFrom(intent: Intent): String? = when (intent.action) {
-        Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-        else -> null
-    }
+    private fun textFrom(intent: Intent): String? =
+        if (intent.action == Intent.ACTION_SEND) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
 }

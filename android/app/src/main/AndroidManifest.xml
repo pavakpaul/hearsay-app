@@ -34,6 +34,15 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+        </activity>
+        <activity
+            android:name=".SelectionActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Read with Hearsay"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter android:label="Read with Hearsay">
                 <action android:name="android.intent.action.PROCESS_TEXT"/>
                 <category android:name="android.intent.category.DEFAULT"/>

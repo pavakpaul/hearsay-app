@@ -5,7 +5,7 @@ Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/he
 **This is an early test build.** It exists to find out how fast Kokoro runs on a phone and how well sharing works. It reads English only.
 
 - **Share** a Reddit post or another link with Hearsay. It opens the page, takes the main text and reads it.
-- **Select text** in an app and choose **Read with Hearsay** from the selection menu.
+- **Select text** in an app and choose **Read with Hearsay** from the selection menu. It starts in the background, so you stay in that app.
 - **Paste** text or a link.
 
 Reading goes on with the screen off or in another app. Pause, skip and stop on the lock screen or with headset buttons.

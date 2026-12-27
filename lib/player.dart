@@ -69,6 +69,15 @@ class Reader extends BaseAudioHandler {
 
   final status = ValueNotifier(const ReadingStatus());
 
+  /// The text that was last read, which may have come from another app.
+  final text = ValueNotifier('');
+
+  ReadingOptions options = (
+    model: KokoroModel.full,
+    threads: 6,
+    voice: voices.values.first,
+  );
+
   final _player = AudioPlayer();
   Speech? _speech;
   EngineOptions? _loaded;
@@ -117,7 +126,9 @@ class Reader extends BaseAudioHandler {
     );
   }
 
-  Future<void> read(String text, ReadingOptions options) async {
+  Future<void> read(String text) async {
+    final options = this.options;
+    this.text.value = text;
     await _halt();
     final run = _run;
     _busy = true;
