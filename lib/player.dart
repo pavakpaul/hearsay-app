@@ -1,0 +1,312 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'model.dart';
+import 'speech.dart';
+import 'text.dart';
+
+typedef ReadingOptions = ({KokoroModel model, int threads, int voice});
+
+/// What the screen shows.
+@immutable
+class ReadingStatus {
+  const ReadingStatus({
+    this.message = 'Ready.',
+    this.progress,
+    this.results = '',
+    this.busy = false,
+    this.paused = false,
+  });
+
+  final String message;
+  final double? progress;
+  final String results;
+  final bool busy;
+  final bool paused;
+}
+
+/// How much speech to have ready before starting: a short title would be over
+/// before the next part is ready.
+const _startWith = 5.0;
+
+/// How far ahead to make speech. Making all of a long page at once would heat
+/// the phone, and be wasted if you stop early.
+const _stayAhead = 90.0;
+
+/// Makes and plays speech. Android keeps it running in the background, with
+/// controls on the lock screen and for headsets.
+class Reader extends BaseAudioHandler {
+  Reader() {
+    _player.playbackEventStream.listen(
+      (_) => _publish(),
+      onError: (Object error) => _fail(error, _run),
+    );
+    _player.playingStream.listen((_) => _publish());
+  }
+
+  static Future<Reader> start() async {
+    final reader = await AudioService.init(
+      builder: Reader.new,
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'io.github.pavakpaul.hearsay.reading',
+        androidNotificationChannelName: 'Reading aloud',
+        androidNotificationIcon: 'drawable/ic_notification',
+      ),
+    );
+    await (await AudioSession.instance).configure(
+      const AudioSessionConfiguration.speech(),
+    );
+    return reader;
+  }
+
+  final status = ValueNotifier(const ReadingStatus());
+
+  final _player = AudioPlayer();
+  Speech? _speech;
+  EngineOptions? _loaded;
+
+  var _run = 0; // changes when reading starts or stops
+  Future<void> _last = Future.value(); // the previous reading, until it ends
+  var _busy = false;
+  var _paused = false;
+  var _started = false; // the player has something to play
+  var _allMade = false;
+  final _seconds = <double>[]; // the length of each part
+
+  void _show(String message, {double? progress, String? results}) {
+    status.value = ReadingStatus(
+      message: message,
+      progress: progress,
+      results: results ?? status.value.results,
+      busy: _busy,
+      paused: _paused,
+    );
+  }
+
+  /// Tells Android what is going on.
+  void _publish() {
+    final waiting =
+        !_started ||
+        (_player.processingState == ProcessingState.completed && !_allMade);
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          _paused ? MediaControl.play : MediaControl.pause,
+          MediaControl.skipToNext,
+          MediaControl.stop,
+        ],
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: !_busy
+            ? AudioProcessingState.idle
+            : waiting
+            ? AudioProcessingState.buffering
+            : AudioProcessingState.ready,
+        playing: _busy && !_paused,
+        updatePosition: _player.position,
+        queueIndex: _player.currentIndex,
+      ),
+    );
+  }
+
+  Future<void> read(String text, ReadingOptions options) async {
+    await _halt();
+    final run = _run;
+    _busy = true;
+    _paused = false;
+    _started = false;
+    _allMade = false;
+    _seconds.clear();
+    final title = text.trim().split('\n').first;
+    mediaItem.add(
+      MediaItem(
+        id: 'reading',
+        title: title.length > 100 ? '${title.substring(0, 100)}…' : title,
+        artist: 'Hearsay',
+      ),
+    );
+    _show('Starting…');
+    _publish();
+    final reading = _last.then((_) => _read(text, options, run));
+    _last = reading;
+    await reading;
+  }
+
+  Future<void> _halt() async {
+    _run++;
+    _busy = false;
+    await _player.stop();
+  }
+
+  @override
+  Future<void> stop() async {
+    await _halt();
+    _show('Stopped.');
+    _publish();
+    await super.stop();
+  }
+
+  @override
+  Future<void> pause() async {
+    if (!_busy) return;
+    _paused = true;
+    _show(status.value.message);
+    _publish();
+    await _player.pause();
+  }
+
+  @override
+  Future<void> play() async {
+    if (!_busy) return;
+    _paused = false;
+    _show(status.value.message);
+    _publish();
+    if (_started) unawaited(_player.play()); // completes when speech ends
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    if (_started && _player.hasNext) await _player.seekToNext();
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    if (!_started) return;
+    if (_player.position.inSeconds < 3 && _player.hasPrevious) {
+      await _player.seekToPrevious();
+    } else {
+      await _player.seek(Duration.zero);
+    }
+  }
+
+  // The app was swiped away from the recent apps.
+  @override
+  Future<void> onTaskRemoved() async {
+    if (_paused || !_busy) await stop();
+  }
+
+  Future<void> _fail(Object error, int run) async {
+    if (run != _run) return;
+    await _halt();
+    _show('That did not work: $error');
+    _publish();
+  }
+
+  Future<void> _read(String text, ReadingOptions options, int run) async {
+    bool stopped() => run != _run;
+    if (stopped()) return;
+    try {
+      final chunks = chunkText(text);
+      if (chunks.isNotEmpty) {
+        await _load(options, stopped);
+        if (stopped()) return;
+        await _speak(chunks, options.voice, run);
+        if (stopped()) return;
+      }
+      await _halt();
+      _show(chunks.isEmpty ? 'There is nothing to read.' : 'Finished.');
+      _publish();
+    } catch (error) {
+      await _fail(error, run);
+    }
+  }
+
+  Future<void> _load(ReadingOptions options, bool Function() stopped) async {
+    final model = options.model;
+    final root = await getApplicationSupportDirectory();
+    await model.install(root, (done) {
+      if (stopped()) return;
+      _show(
+        done == null
+            ? 'Unpacking the voice model. This can take a minute or two…'
+            : 'Downloading the voice model (${model.size}), ${(done * 100).round()}%',
+        progress: done,
+      );
+    });
+    final wanted = engineOptions(model, root, threads: options.threads);
+    if (stopped() || _loaded == wanted) return;
+    _show('Loading the voice model…');
+    await _speech?.stop();
+    _speech = null;
+    _loaded = null;
+    _speech = await Speech.start(wanted);
+    _loaded = wanted;
+  }
+
+  /// Seconds of speech that are ready but not yet spoken.
+  double get _ahead {
+    if (!_started) return _seconds.fold(0, (sum, s) => sum + s);
+    if (_player.processingState == ProcessingState.completed) return 0;
+    final rest = _seconds.skip(_player.currentIndex ?? 0);
+    final position = _player.position.inMilliseconds / 1000;
+    return max(0, rest.fold(0.0, (sum, s) => sum + s) - position);
+  }
+
+  Future<void> _speak(List<String> chunks, int voice, int run) async {
+    bool stopped() => run != _run;
+    final speech = _speech!;
+    final folder = Directory(
+      p.join((await getTemporaryDirectory()).path, 'speech'),
+    );
+    if (folder.existsSync()) folder.deleteSync(recursive: true);
+    folder.createSync(recursive: true);
+
+    final ready = <AudioSource>[]; // before playback starts
+    var made = 0.0, took = 0.0, first = 0.0, gaps = 0;
+    for (final (i, chunk) in chunks.indexed) {
+      while (!stopped() && _ahead > _stayAhead) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      if (stopped()) return;
+      final path = p.join(folder.path, '$run-$i.wav');
+      final clip = await speech.synthesize(chunk, voice, path);
+      if (stopped()) return;
+      made += clip.seconds;
+      took += clip.took;
+      if (i == 0) first = clip.took;
+      _seconds.add(clip.seconds);
+      final last = i == chunks.length - 1;
+      final source = AudioSource.file(path);
+      if (!_started) {
+        ready.add(source);
+        if (made >= _startWith || last) {
+          await _player.setAudioSources(ready);
+          if (stopped()) return;
+          _started = true;
+          if (!_paused) unawaited(_player.play());
+        }
+      } else {
+        // The speech ran out before this part was ready.
+        final ranOut = _player.processingState == ProcessingState.completed;
+        await _player.addAudioSource(source);
+        if (stopped()) return;
+        if (ranOut) {
+          gaps++;
+          await _player.seek(Duration.zero, index: i);
+        }
+      }
+      _allMade = last;
+      _show(
+        'Reading. ${i + 1} of ${chunks.length} parts are ready.',
+        results:
+            '${(made / took).toStringAsFixed(2)}× as fast as speech\n'
+            '${made.toStringAsFixed(1)} s of speech made in ${took.toStringAsFixed(1)} s\n'
+            'First part took ${first.toStringAsFixed(1)} s, loading ${speech.loadTime.toStringAsFixed(1)} s\n'
+            'Pauses to wait for speech: $gaps\n'
+            '${_loaded!.modelFile}, ${_loaded!.threads} threads',
+      );
+      _publish();
+    }
+    await _player.processingStateStream.firstWhere(
+      (state) => stopped() || state == ProcessingState.completed,
+    );
+  }
+}

@@ -2,11 +2,13 @@
 
 Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/hexgrad/kokoro), on your phone. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
 
-**This is an early test build.** It exists to find out how fast Kokoro runs on a phone and how well sharing works. It reads English only, and playback is not yet kept alive in the background.
+**This is an early test build.** It exists to find out how fast Kokoro runs on a phone and how well sharing works. It reads English only.
 
 - **Share** a Reddit post or another link with Hearsay. It opens the page, takes the main text and reads it.
 - **Select text** in an app and choose **Read with Hearsay** from the selection menu.
 - **Paste** text or a link.
+
+Reading goes on with the screen off or in another app. Pause, skip and stop on the lock screen or with headset buttons.
 
 The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. After that, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would.
 
@@ -31,7 +33,8 @@ flutter test
 
 | Path | Purpose |
 | --- | --- |
-| `lib/main.dart` | The screen, the queue and playback |
+| `lib/main.dart` | The screen |
+| `lib/player.dart` | The queue, playback and lock screen controls |
 | `lib/speech.dart` | Kokoro, in an isolate |
 | `lib/model.dart` | Downloading and checking the voice model |
 | `lib/reader.dart`, `assets/extract.js` | Taking the main text from a page |

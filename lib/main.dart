@@ -1,20 +1,20 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'model.dart';
+import 'player.dart';
 import 'reader.dart';
 import 'speech.dart';
 import 'text.dart';
 
-void main() => runApp(const HearsayApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(HearsayApp(await Reader.start()));
+}
 
 class HearsayApp extends StatelessWidget {
-  const HearsayApp({super.key});
+  const HearsayApp(this.reader, {super.key});
+  final Reader reader;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -24,12 +24,13 @@ class HearsayApp extends StatelessWidget {
       colorSchemeSeed: Colors.teal,
       brightness: Brightness.dark,
     ),
-    home: const HomePage(),
+    home: HomePage(reader),
   );
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage(this.reader, {super.key});
+  final Reader reader;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -43,20 +44,10 @@ class _HomePageState extends State<HomePage> {
         'Hello! This is Hearsay, reading on your phone. '
         'Share a Reddit post with the app, or paste some text here.',
   );
-  late final AudioPlayer _player = AudioPlayer();
 
   var _model = KokoroModel.full;
   var _threads = 6;
   var _voice = voices.keys.first;
-
-  Speech? _speech;
-  EngineOptions? _loaded;
-  var _run = 0; // changes when reading starts or stops
-  Future<void> _last = Future.value(); // the previous reading, until it ends
-  var _busy = false;
-  var _status = 'Ready.';
-  var _results = '';
-  double? _progress;
 
   @override
   void initState() {
@@ -67,9 +58,6 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    _run++;
-    _player.dispose();
-    _speech?.stop();
     _text.dispose();
     super.dispose();
   }
@@ -94,7 +82,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _open(Uri link) async {
-    await _stop();
+    await widget.reader.stop();
     if (!mounted) return;
     final found = await Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => PageReader(link)));
@@ -103,136 +91,25 @@ class _HomePageState extends State<HomePage> {
     await _read();
   }
 
-  void _show(String status, {double? progress}) {
-    if (!mounted) return;
-    setState(() {
-      _status = status;
-      _progress = progress;
-    });
-  }
-
-  Future<void> _stop() async {
-    _run++;
-    await _player.stop();
-    if (mounted) setState(() => _busy = false);
-  }
-
   Future<void> _read() async {
     final link = findLink(_text.text);
     if (link != null && _text.text.trim() == link.toString()) {
       return _open(link);
     }
-    await _stop();
-    final run = _run;
-    setState(() => _busy = true);
-    final previous = _last;
-    final reading = previous.then((_) => _readNow(run));
-    _last = reading;
-    await reading;
-  }
-
-  Future<void> _readNow(int run) async {
-    bool stopped() => run != _run || !mounted;
-    if (stopped()) return;
-    try {
-      final chunks = chunkText(_text.text);
-      if (chunks.isEmpty) return _show('There is nothing to read.');
-      final model = _model;
-      final root = await getApplicationSupportDirectory();
-      await model.install(root, (done) {
-        _show(
-          done == null
-              ? 'Unpacking the voice model. This can take a minute or two…'
-              : 'Downloading the voice model (${model.size}), ${(done * 100).round()}%',
-          progress: done,
-        );
-      });
-      if (stopped()) return _show('Stopped.');
-
-      final options = engineOptions(model, root, threads: _threads);
-      if (_loaded != options) {
-        _show('Loading the voice model…');
-        await _speech?.stop();
-        _speech = null;
-        _loaded = null;
-        _speech = await Speech.start(options);
-        _loaded = options;
-      }
-      if (stopped()) return _show('Stopped.');
-      await _speakAll(chunks, run, stopped);
-    } catch (error) {
-      if (!stopped()) await _player.stop();
-      _show('That did not work: $error');
-    } finally {
-      if (run == _run && mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _speakAll(
-    List<String> chunks,
-    int run,
-    bool Function() stopped,
-  ) async {
-    final speech = _speech!;
-    final voice = voices[_voice]!;
-    final folder = Directory(
-      p.join((await getTemporaryDirectory()).path, 'speech'),
-    );
-    if (folder.existsSync()) folder.deleteSync(recursive: true);
-    folder.createSync(recursive: true);
-
-    final ready = <AudioSource>[]; // before playback starts
-    var playing = false;
-    var seconds = 0.0, took = 0.0, first = 0.0, gaps = 0;
-    for (final (i, chunk) in chunks.indexed) {
-      _show('Making part ${i + 1} of ${chunks.length}…');
-      final path = p.join(folder.path, '$run-$i.wav');
-      final clip = await speech.synthesize(chunk, voice, path);
-      if (stopped()) return _show('Stopped.');
-      seconds += clip.seconds;
-      took += clip.took;
-      if (i == 0) first = clip.took;
-      final source = AudioSource.file(path);
-      if (!playing) {
-        // A short title would be over before the next part is ready.
-        ready.add(source);
-        if (seconds >= 5 || i == chunks.length - 1) {
-          playing = true;
-          await _player.setAudioSources(ready);
-          if (stopped()) return _show('Stopped.');
-          _player.play(); // completes only when the speech ends
-        }
-      } else {
-        // The speech ran out before this part was ready.
-        final ranOut = _player.processingState == ProcessingState.completed;
-        await _player.addAudioSource(source);
-        if (stopped()) return _show('Stopped.');
-        if (ranOut) {
-          gaps++;
-          await _player.seek(Duration.zero, index: i);
-        }
-      }
-      setState(() {
-        _results =
-            '${(seconds / took).toStringAsFixed(2)}× as fast as speech\n'
-            '${seconds.toStringAsFixed(1)} s of speech made in ${took.toStringAsFixed(1)} s\n'
-            'First part took ${first.toStringAsFixed(1)} s, loading ${speech.loadTime.toStringAsFixed(1)} s\n'
-            'Pauses to wait for speech: $gaps\n'
-            '${_loaded!.modelFile}, ${_loaded!.threads} threads';
-      });
-    }
-    _show('All ${chunks.length} parts are made.');
-    await _player.processingStateStream.firstWhere(
-      (state) =>
-          stopped() ||
-          state == ProcessingState.completed ||
-          state == ProcessingState.idle,
-    );
-    if (!stopped()) _show('Finished.');
+    await widget.reader.read(_text.text, (
+      model: _model,
+      threads: _threads,
+      voice: voices[_voice]!,
+    ));
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: widget.reader.status,
+    builder: (context, status, _) => _screen(context, status),
+  );
+
+  Widget _screen(BuildContext context, ReadingStatus status) => Scaffold(
     appBar: AppBar(title: const Text('Hearsay test')),
     body: SafeArea(
       child: ListView(
@@ -252,26 +129,43 @@ class _HomePageState extends State<HomePage> {
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _busy ? null : _read,
-                  icon: const Icon(Icons.volume_up),
-                  label: const Text('Read aloud'),
+                  onPressed: !status.busy
+                      ? _read
+                      : status.paused
+                      ? widget.reader.play
+                      : widget.reader.pause,
+                  icon: Icon(
+                    !status.busy
+                        ? Icons.volume_up
+                        : status.paused
+                        ? Icons.play_arrow
+                        : Icons.pause,
+                  ),
+                  label: Text(
+                    !status.busy
+                        ? 'Read aloud'
+                        : status.paused
+                        ? 'Resume'
+                        : 'Pause',
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
               OutlinedButton(
-                onPressed: _busy ? _stop : null,
+                onPressed: status.busy ? widget.reader.stop : null,
                 child: const Text('Stop'),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          Text(_status),
-          if (_progress != null) LinearProgressIndicator(value: _progress),
-          if (_results.isNotEmpty)
+          Text(status.message),
+          if (status.progress != null)
+            LinearProgressIndicator(value: status.progress),
+          if (status.results.isNotEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: SelectableText(_results),
+                child: SelectableText(status.results),
               ),
             ),
           const Divider(height: 32),
@@ -285,7 +179,7 @@ class _HomePageState extends State<HomePage> {
                 ),
             ],
             selected: {_model},
-            onSelectionChanged: _busy
+            onSelectionChanged: status.busy
                 ? null
                 : (value) => setState(() => _model = value.first),
           ),
@@ -298,7 +192,7 @@ class _HomePageState extends State<HomePage> {
               ButtonSegment(value: 6, label: Text('6')),
             ],
             selected: {_threads},
-            onSelectionChanged: _busy
+            onSelectionChanged: status.busy
                 ? null
                 : (value) => setState(() => _threads = value.first),
           ),
@@ -306,7 +200,7 @@ class _HomePageState extends State<HomePage> {
           DropdownMenu(
             label: const Text('Voice'),
             initialSelection: _voice,
-            enabled: !_busy,
+            enabled: !status.busy,
             dropdownMenuEntries: [
               for (final name in voices.keys)
                 DropdownMenuEntry(value: name, label: name),

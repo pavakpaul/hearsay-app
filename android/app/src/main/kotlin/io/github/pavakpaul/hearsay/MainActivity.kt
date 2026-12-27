@@ -2,12 +2,12 @@ package io.github.pavakpaul.hearsay
 
 import android.content.Intent
 import android.os.Bundle
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /** Passes text from the share menu and the text selection menu to the app. */
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
     private var waiting: String? = null
 
@@ -29,6 +29,8 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+            // The app may have kept running without its screen, and won't ask by itself.
+            if (waiting != null) invokeMethod("arrived", null)
         }
     }
 
