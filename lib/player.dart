@@ -49,7 +49,14 @@ class Reader extends BaseAudioHandler {
       (_) => _publish(),
       onError: (Object error) => _fail(error, _run),
     );
-    _player.playingStream.listen((_) => _publish());
+    _player.playingStream.listen((playing) {
+      // A call or another app can also pause the speech.
+      if (_busy && _started && _paused == playing) {
+        _paused = !playing;
+        _show(status.value.message);
+      }
+      _publish();
+    });
   }
 
   static Future<Reader> start() async {
