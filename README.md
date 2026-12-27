@@ -5,7 +5,7 @@ Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/he
 **This is an early test build.** It exists to find out how fast Kokoro runs on a phone and how well sharing works. It reads English only, and playback is not yet kept alive in the background.
 
 - **Share** a Reddit post or another link with Hearsay. It opens the page, takes the main text and reads it.
-- **Select text** in an app and choose **Read aloud** from the selection menu.
+- **Select text** in an app and choose **Read with Hearsay** from the selection menu.
 - **Paste** text or a link.
 
 The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. After that, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would.
