@@ -2,7 +2,13 @@
 
 Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/hexgrad/kokoro), on your phone. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
 
-**This is an early test build.** It exists to find out how fast Kokoro runs on a phone and how well sharing works. It reads English only.
+**This is an early version.** It reads English only, and has only been tested on a Xiaomi 15 Ultra.
+
+## Install
+
+Download the `.apk` file from the [latest release](https://github.com/pavakpaul/hearsay-app/releases/latest) and open it on your phone. It needs Android 9 or later and a 64-bit ARM processor. [Obtainium](https://github.com/ImranR98/Obtainium) can keep it up to date.
+
+## Use
 
 - **Share** a Reddit post, a comment or another link with Hearsay. It opens the page, takes the main text and reads it.
 - **Select text** in an app and choose **Read with Hearsay** from the selection menu. It starts in the background, so you stay in that app.
@@ -10,13 +16,14 @@ Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/he
 
 Reading goes on with the screen off or in another app. Pause, skip and stop on the lock screen or with headset buttons.
 
-The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. After that, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would.
+The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly. Once the voice is downloaded, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would.
 
 ## Build
 
 Needs [Flutter](https://docs.flutter.dev/get-started/install) and the Android SDK.
 
 ```sh
+tool/onnxruntime/fetch.sh # for the GPU; leave it out for an app that only uses the CPU
 flutter build apk --release --target-platform android-arm64
 ```
 
@@ -31,11 +38,21 @@ flutter test
 
 `tool/bench.dart` times Kokoro on a Linux computer.
 
+### Release
+
+1. Raise both numbers of `version` in `pubspec.yaml`, such as `0.2.0+2`. Android needs the second one to go up.
+2. Commit that, then push a tag with the first number, such as `v0.2.0`.
+
+GitHub then tests, builds, signs and publishes the app. The signing key is in the repository's secrets, as `SIGNING_KEY` (the `.p12` file in base64) and `SIGNING_PASSWORD`. Don't lose it: Android only installs an update that has the same key.
+
+The tags `gpu-model-*` and `gpu-runtime-*` publish what the GPU needs. See `tool/gpu-model` and `tool/onnxruntime`.
+
 | Path | Purpose |
 | --- | --- |
 | `lib/main.dart` | The screen |
 | `lib/player.dart` | The queue, playback and lock screen controls |
 | `lib/speech.dart` | Kokoro, in an isolate |
+| `lib/gpu.dart`, `android/app/src/main/cpp` | Running Kokoro on the GPU |
 | `lib/model.dart` | Downloading and checking the voice model |
 | `lib/reader.dart`, `assets/extract.js` | Taking the main text from a page |
 | `lib/text.dart` | Splitting text into parts |
@@ -47,4 +64,4 @@ The `ios` and `linux` folders are Flutter's templates and are untested. iOS need
 
 ## License
 
-Hearsay's own source is [MIT](LICENSE). The built app includes eSpeak NG, through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.x, so the APK as a whole is distributed under GPL-3.0. The Kokoro model is Apache-2.0.
+Hearsay's own source is [MIT](LICENSE). The built app includes eSpeak NG, through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.x, so the APK as a whole is distributed under GPL-3.0. The Kokoro model is Apache-2.0. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the parts and their sources.

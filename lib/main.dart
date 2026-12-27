@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,8 +18,24 @@ Future<void> main() async {
   const MethodChannel('hearsay/selection').setMethodCallHandler((call) async {
     if (call.method == 'read') unawaited(reader.read(call.arguments as String));
   });
+  LicenseRegistry.addLicense(_licenses);
   reader.loadVoice();
   runApp(HearsayApp(reader));
+}
+
+/// Parts of the app that aren't Flutter packages, which Flutter adds itself.
+Stream<LicenseEntry> _licenses() async* {
+  const files = {
+    'hearsay': 'Hearsay',
+    'GPL-3.0': 'eSpeak NG, and the app as a whole',
+    'onnxruntime': 'ONNX Runtime',
+    'onnxruntime-parts': 'ONNX Runtime (parts by others)',
+    'dawn': 'Dawn',
+  };
+  for (final MapEntry(key: file, value: name) in files.entries) {
+    final text = await rootBundle.loadString('assets/licenses/$file.txt');
+    yield LicenseEntryWithLineBreaks([name], text);
+  }
 }
 
 class HearsayApp extends StatelessWidget {
@@ -132,7 +149,20 @@ class _HomePageState extends State<HomePage> {
   );
 
   Widget _screen(BuildContext context, ReadingStatus status) => Scaffold(
-    appBar: AppBar(title: const Text('Hearsay test')),
+    appBar: AppBar(
+      title: const Text('Hearsay test'),
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.info_outline),
+          tooltip: 'Licenses',
+          onPressed: () => showLicensePage(
+            context: context,
+            applicationName: 'Hearsay',
+            applicationLegalese: 'github.com/pavakpaul/hearsay-app',
+          ),
+        ),
+      ],
+    ),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(16),

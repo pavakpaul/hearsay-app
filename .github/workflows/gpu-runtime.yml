@@ -1,0 +1,42 @@
+# Builds the changed ONNX Runtime that runs Kokoro on the GPU, and publishes it.
+# This takes an hour or two, so the app's releases use the published file.
+name: GPU runtime
+on:
+  push:
+    tags: ['gpu-runtime-*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build patchelf
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' > /dev/null
+      - run: ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" tool/onnxruntime/build.sh "$RUNNER_TEMP/work"
+      - run: sha256sum android/app/src/main/jniLibs/arm64-v8a/libonnxruntime_webgpu.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: android/app/src/main/jniLibs/arm64-v8a/libonnxruntime_webgpu.so
+  # Separate, so that no other project's code runs where releases can be changed.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - run: |
+          gh release create "$GITHUB_REF_NAME" libonnxruntime_webgpu.so --verify-tag --latest=false --title "GPU runtime ${GITHUB_REF_NAME##*-}" --notes "Not the app. This file is for building Hearsay, and \`tool/onnxruntime/fetch.sh\` puts it in place.
+
+          It is [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) (BSD-3-Clause) for arm64 Android, built by \`tool/onnxruntime/build.sh\` with the patches next to it."
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}

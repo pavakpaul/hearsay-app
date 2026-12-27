@@ -4,7 +4,7 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Built by tool/onnxruntime/build.sh. Without it, the app has no GPU setting.
+// From tool/onnxruntime/fetch.sh. Without it, the app has no GPU setting.
 val gpuRuntime = file("src/main/jniLibs/arm64-v8a/libonnxruntime_webgpu.so").exists()
 
 android {
@@ -52,8 +52,7 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // For trying it out. GitHub signs the published app with its own key.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

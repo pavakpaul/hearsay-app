@@ -1,0 +1,60 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        run: |
+          grep -qE "^version: ${GITHUB_REF_NAME#v}\+[0-9]+$" pubspec.yaml
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: tool/get-flutter.sh
+      - run: tool/onnxruntime/fetch.sh
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --release --target-platform android-arm64
+      - run: |
+          mkdir release
+          cp build/app/outputs/flutter-apk/app-release.apk release/app.apk
+          cp .github/release-notes.md release/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          compression-level: 0
+  # Separate, so that no package's code runs near the signing key.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - name: Sign the app
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::Add the secrets SIGNING_KEY and SIGNING_PASSWORD first."; exit 1; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/key.p12"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.p12" --ks-type PKCS12 --ks-key-alias hearsay --ks-pass env:SIGNING_PASSWORD \
+            --out "hearsay-${GITHUB_REF_NAME#v}.apk" app.apk
+          rm "$RUNNER_TEMP/key.p12"
+          "$tools/apksigner" verify --print-certs "hearsay-${GITHUB_REF_NAME#v}.apk"
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      - run: gh release create "$GITHUB_REF_NAME" "hearsay-${GITHUB_REF_NAME#v}.apk" --verify-tag --title "Hearsay ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
