@@ -70,7 +70,7 @@ class _PageReaderState extends State<PageReader> {
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (++_attempts > 10) {
         timer.cancel();
-        _show('No post found yet. Log in or open it, then tap Read this page.');
+        _show('No text found yet. Log in or open it, then tap Read this page.');
       } else {
         _extract();
       }

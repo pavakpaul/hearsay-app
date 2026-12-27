@@ -16,6 +16,15 @@
     window.Hearsay.postMessage(JSON.stringify({ sure, text: parts.filter(Boolean).join('\n').slice(0, 500000) }));
 
   if (/(^|\.)reddit\.com$/.test(location.hostname)) {
+    // A link to a comment: /r/name/comments/post/title-or-"comment"/comment
+    const comment = location.pathname.match(/\/comments\/\w+\/[^/]+\/(\w+)/)?.[1];
+    if (comment) {
+      const body = document.getElementById(`t1_${comment}-comment-rtjson-content`);
+      // Not the post instead: the comment may still be loading.
+      if (!body) return send(false, blocks(document.body));
+      const text = blocks(body);
+      return send(true, text.length ? text : [clean(body)]);
+    }
     const post = document.querySelector('shreddit-post');
     if (!post) return send(false, blocks(document.body));
     const body = post.querySelector('[slot="text-body"]');
