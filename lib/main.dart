@@ -46,8 +46,7 @@ class _HomePageState extends State<HomePage> {
   late final AudioPlayer _player = AudioPlayer();
 
   var _model = KokoroModel.full;
-  var _accelerated = false;
-  var _threads = 4;
+  var _threads = 6;
   var _voice = voices.keys.first;
 
   Speech? _speech;
@@ -150,12 +149,7 @@ class _HomePageState extends State<HomePage> {
       });
       if (stopped()) return _show('Stopped.');
 
-      final options = engineOptions(
-        model,
-        root,
-        accelerated: _accelerated,
-        threads: _threads,
-      );
+      final options = engineOptions(model, root, threads: _threads);
       if (_loaded != options) {
         _show('Loading the voice model…');
         await _speech?.stop();
@@ -187,6 +181,8 @@ class _HomePageState extends State<HomePage> {
     if (folder.existsSync()) folder.deleteSync(recursive: true);
     folder.createSync(recursive: true);
 
+    final ready = <AudioSource>[]; // before playback starts
+    var playing = false;
     var seconds = 0.0, took = 0.0, first = 0.0, gaps = 0;
     for (final (i, chunk) in chunks.indexed) {
       _show('Making part ${i + 1} of ${chunks.length}…');
@@ -195,15 +191,21 @@ class _HomePageState extends State<HomePage> {
       if (stopped()) return _show('Stopped.');
       seconds += clip.seconds;
       took += clip.took;
-      if (i == 0) {
-        first = clip.took;
-        await _player.setAudioSources([AudioSource.file(path)]);
-        if (stopped()) return _show('Stopped.');
-        _player.play(); // completes only when the speech ends
+      if (i == 0) first = clip.took;
+      final source = AudioSource.file(path);
+      if (!playing) {
+        // A short title would be over before the next part is ready.
+        ready.add(source);
+        if (seconds >= 5 || i == chunks.length - 1) {
+          playing = true;
+          await _player.setAudioSources(ready);
+          if (stopped()) return _show('Stopped.');
+          _player.play(); // completes only when the speech ends
+        }
       } else {
         // The speech ran out before this part was ready.
         final ranOut = _player.processingState == ProcessingState.completed;
-        await _player.addAudioSource(AudioSource.file(path));
+        await _player.addAudioSource(source);
         if (stopped()) return _show('Stopped.');
         if (ranOut) {
           gaps++;
@@ -216,7 +218,7 @@ class _HomePageState extends State<HomePage> {
             '${seconds.toStringAsFixed(1)} s of speech made in ${took.toStringAsFixed(1)} s\n'
             'First part took ${first.toStringAsFixed(1)} s, loading ${speech.loadTime.toStringAsFixed(1)} s\n'
             'Pauses to wait for speech: $gaps\n'
-            '${_loaded!.modelFile}, ${_loaded!.accelerated ? 'NNAPI' : 'CPU'}, ${_loaded!.threads} threads';
+            '${_loaded!.modelFile}, ${_loaded!.threads} threads';
       });
     }
     _show('All ${chunks.length} parts are made.');
@@ -287,15 +289,7 @@ class _HomePageState extends State<HomePage> {
                 ? null
                 : (value) => setState(() => _model = value.first),
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Hardware acceleration (experimental)'),
-            subtitle: const Text('Lets Android choose the GPU or AI chip'),
-            value: _accelerated,
-            onChanged: _busy || !Platform.isAndroid
-                ? null
-                : (value) => setState(() => _accelerated = value),
-          ),
+          const SizedBox(height: 12),
           Text('CPU threads', style: Theme.of(context).textTheme.labelLarge),
           SegmentedButton<int>(
             segments: const [

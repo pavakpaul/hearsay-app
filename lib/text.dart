@@ -39,6 +39,10 @@ Iterable<String> _splitLong(String sentence) sync* {
   if (rest.isNotEmpty) yield rest;
 }
 
+/// How long several sentences together may be. The first parts are short, so
+/// that each is ready before the one before it has been spoken.
+int _joined(int count) => count <= 2 ? 120 : (count == 3 ? 200 : maxChunk);
+
 List<String> chunkText(String text) {
   final chunks = <String>[];
   for (final raw in text.split(RegExp(r'\n+'))) {
@@ -55,7 +59,7 @@ List<String> chunkText(String text) {
       final joins =
           !startsParagraph &&
           chunks.length > 1 &&
-          chunks.last.length + piece.length < maxChunk;
+          chunks.last.length + piece.length < _joined(chunks.length);
       if (joins) {
         chunks.last = '${chunks.last} $piece';
       } else {

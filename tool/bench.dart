@@ -16,9 +16,7 @@ Future<void> main(List<String> args) async {
     }
   });
   stdout.writeln('Installed after ${clock.elapsed.inSeconds} s');
-  final speech = await Speech.start(
-    engineOptions(model, root, accelerated: false, threads: 4),
-  );
+  final speech = await Speech.start(engineOptions(model, root, threads: 4));
   stdout.writeln('Loaded in ${speech.loadTime} s');
   final chunks = chunkText(
     'Hello from Hearsay. It reads a Reddit post aloud. Dr. Smith likes ffmpeg and Xiaomi phones.',

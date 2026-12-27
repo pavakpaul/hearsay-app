@@ -8,6 +8,15 @@ void main() {
       ['One is here.', 'Two is here. Three is here. Four is here.'],
     );
   });
+  test('makes the parts longer as it goes', () {
+    final text = List.filled(40, 'This sentence is thirty long.').join(' ');
+    final chunks = chunkText(text);
+    expect(chunks[0].length, 29);
+    expect(chunks[1].length, lessThanOrEqualTo(121));
+    expect(chunks[2].length, inInclusiveRange(130, 201));
+    expect(chunks[3].length, inInclusiveRange(230, 301));
+    expect(chunks.join(' '), text);
+  });
   test('keeps abbreviations in their sentence', () {
     expect(
       chunkText('I met Dr. Smith today. Hi.').first,

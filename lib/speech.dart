@@ -18,22 +18,15 @@ const voices = {
   'Puck': 18,
 };
 
-typedef EngineOptions = ({
-  String folder,
-  String modelFile,
-  bool accelerated,
-  int threads,
-});
+typedef EngineOptions = ({String folder, String modelFile, int threads});
 
 EngineOptions engineOptions(
   KokoroModel model,
   Directory root, {
-  required bool accelerated,
   required int threads,
 }) => (
   folder: model.directory(root).path,
   modelFile: model.file,
-  accelerated: accelerated,
   threads: threads,
 );
 
@@ -129,7 +122,6 @@ OfflineTts openKokoro(EngineOptions options) {
           lexicon: '${file('lexicon-us-en.txt')},${file('lexicon-zh.txt')}',
         ),
         numThreads: options.threads,
-        provider: options.accelerated ? 'nnapi' : 'cpu',
         debug: false,
       ),
     ),
