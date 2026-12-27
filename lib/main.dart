@@ -17,15 +17,6 @@ Future<void> main() async {
   const MethodChannel('hearsay/selection').setMethodCallHandler((call) async {
     if (call.method == 'read') unawaited(reader.read(call.arguments as String));
   });
-  const screen = MethodChannel('hearsay/screen');
-  screen.setMethodCallHandler((call) async {
-    if (call.method == 'changed') reader.screenChanged(call.arguments as bool);
-  });
-  try {
-    reader.screenChanged(await screen.invokeMethod<bool>('isOn') ?? true);
-  } on MissingPluginException {
-    // Then the GPU isn't used.
-  }
   reader.loadVoice();
   runApp(HearsayApp(reader));
 }
@@ -241,12 +232,18 @@ class _HomePageState extends State<HomePage> {
           if (Gpu.instance != null)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Save battery when the screen is off'),
+              title: const Text('Save battery'),
               subtitle: const Text(
-                'Uses the GPU. Downloads ${GpuModel.size} the first time.',
+                'Makes speech on the GPU. The phone may stutter slightly. '
+                'Downloads ${GpuModel.size} the first time.',
               ),
               value: _reader.options.gpu,
-              onChanged: status.busy ? null : (value) => _choose(gpu: value),
+              onChanged: status.busy
+                  ? null
+                  : (value) {
+                      _choose(gpu: value);
+                      unawaited(_reader.saveSettings());
+                    },
             ),
         ],
       ),

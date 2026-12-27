@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -19,7 +20,7 @@ typedef ReadingOptions = ({
   KokoroModel model,
   int threads,
   int voice,
-  bool gpu, // while the screen is off
+  bool gpu, // to save battery
 });
 
 /// What the screen shows.
@@ -43,6 +44,10 @@ class ReadingStatus {
 /// How far ahead to make speech. Making all of a long page at once would heat
 /// the phone, and be wasted if you stop early.
 const _stayAhead = 90.0;
+
+/// The GPU uses less battery but is slower, so it only takes over when this
+/// many seconds of speech are ready. Until then the CPU makes it.
+const _enoughForGpu = 12.0;
 
 /// Makes and plays speech. Android keeps it running in the background, with
 /// controls on the lock screen and for headsets.
@@ -74,6 +79,7 @@ class Reader extends BaseAudioHandler {
     await (await AudioSession.instance).configure(
       const AudioSessionConfiguration.speech(),
     );
+    await reader._loadSettings();
     return reader;
   }
 
@@ -94,8 +100,8 @@ class Reader extends BaseAudioHandler {
   EngineOptions? _loaded;
   Speech? _gpuSpeech;
   EngineOptions? _gpuLoaded;
+  Future<void>? _gpuOpening; // while its model loads
   String? _gpuProblem; // until the app restarts
-  var _screenOn = true;
 
   var _run = 0; // changes when reading starts or stops
   Future<void> _last = Future.value(); // the previous reading, until it ends
@@ -105,10 +111,32 @@ class Reader extends BaseAudioHandler {
   var _allMade = false;
   final _seconds = <double>[]; // the length of each part
 
-  /// The GPU makes the phone lag, so it only works while the screen is off.
-  void screenChanged(bool on) {
-    _screenOn = on;
-    Gpu.instance?.stop(on);
+  static Future<File> _settings() async => File(
+    p.join((await getApplicationSupportDirectory()).path, 'settings.json'),
+  );
+
+  Future<void> _loadSettings() async {
+    try {
+      final saved = jsonDecode(await (await _settings()).readAsString());
+      final gpu = Gpu.instance != null && saved['gpu'] == true;
+      options = (
+        model: options.model,
+        threads: options.threads,
+        voice: options.voice,
+        gpu: gpu,
+      );
+    } catch (_) {
+      // Nothing has been saved yet, or it can't be read.
+    }
+  }
+
+  Future<void> saveSettings() async {
+    try {
+      final settings = jsonEncode({'gpu': options.gpu});
+      await (await _settings()).writeAsString(settings, flush: true);
+    } on FileSystemException {
+      // Then the choice only lasts until the app restarts.
+    }
   }
 
   void _show(String message, {double? progress, String? results}) {
@@ -175,6 +203,7 @@ class Reader extends BaseAudioHandler {
   Future<void> _halt() async {
     _run++;
     _busy = false;
+    Gpu.instance?.stop(true); // what it is making isn't needed any more
     await _player.stop();
   }
 
@@ -235,6 +264,7 @@ class Reader extends BaseAudioHandler {
   Future<void> _read(String text, ReadingOptions options, int run) async {
     bool stopped() => run != _run;
     if (stopped()) return;
+    Gpu.instance?.stop(false);
     try {
       final chunks = chunkText(text);
       if (chunks.isNotEmpty) {
@@ -307,7 +337,24 @@ class Reader extends BaseAudioHandler {
     await _open(wanted);
   }
 
+  /// Loads the GPU's model while the CPU goes on making speech.
+  Future<void> _openGpu(EngineOptions wanted) async {
+    try {
+      final old = _gpuSpeech;
+      _gpuSpeech = null;
+      _gpuLoaded = null;
+      await old?.stop();
+      _gpuSpeech = await Speech.start(wanted);
+      _gpuLoaded = wanted;
+    } catch (error) {
+      _gpuProblem = '$error';
+    } finally {
+      _gpuOpening = null;
+    }
+  }
+
   Future<void> _closeGpu() async {
+    await _gpuOpening;
     final speech = _gpuSpeech;
     _gpuSpeech = null;
     _gpuLoaded = null;
@@ -320,15 +367,16 @@ class Reader extends BaseAudioHandler {
     ReadingOptions options,
     String path,
   ) async {
-    if (!options.gpu || _screenOn || _gpuProblem != null) return null;
+    if (!options.gpu || !_started || _gpuProblem != null) return null;
     try {
       final root = await getApplicationSupportDirectory();
       final wanted = gpuOptions(options.model, root);
+      if (_gpuOpening != null) return null;
       if (_gpuLoaded != wanted) {
-        await _closeGpu();
-        _gpuSpeech = await Speech.start(wanted);
-        _gpuLoaded = wanted;
+        _gpuOpening = _openGpu(wanted);
+        return null;
       }
+      if (_ahead < _enoughForGpu) return null;
       return await _gpuSpeech!.synthesize(text, options.voice, path);
     } catch (error) {
       _gpuProblem = '$error';

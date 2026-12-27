@@ -24,7 +24,6 @@ class SelectionActivity : Activity() {
                 Toast.makeText(this, R.string.starting, Toast.LENGTH_SHORT).show()
                 // Starts the app's code if it isn't running. The message waits until it's ready.
                 val engine = AudioServicePlugin.getFlutterEngine(applicationContext)
-                Screen.watch(this, engine.dartExecutor.binaryMessenger)
                 MethodChannel(engine.dartExecutor.binaryMessenger, "hearsay/selection").invokeMethod("read", text)
             }
         }
