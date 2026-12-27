@@ -47,7 +47,7 @@ final _connective = RegExp(
 /// The first parts are cut short where the sentence allows it, so that speech
 /// starts sooner. Returns the whole sentence if there is no good place.
 List<String> _splitEarly(String sentence, int count) {
-  const limits = [100, 150, 200];
+  const limits = [100, 100, 200];
   if (count >= limits.length || sentence.length <= limits[count]) {
     return [sentence];
   }

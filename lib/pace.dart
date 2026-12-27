@@ -25,4 +25,4 @@ bool canStart({
 /// Waiting longer than this would be worse than a pause later on.
 const _enough = 10.0;
 const _margin = 0.3; // seconds, to load the next part
-const _caution = 0.8; // some parts take longer than others
+const _caution = 0.85; // some parts take longer than others

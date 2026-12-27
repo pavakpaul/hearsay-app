@@ -75,4 +75,21 @@ void main() {
     expect(start(4, [100, 300, 300], 0.8), isFalse); // slower than speech
     expect(start(10, [300, 300], 0.8), isTrue); // but it doesn't wait forever
   });
+
+  test('starts after the first part of a long sentence', () {
+    final chunks = chunkText(
+      'When the old lighthouse keeper finally retired after forty years on '
+      'the island, the village held a small party in his honour, although '
+      'most of the guests had never once climbed the stairs to see the lamp '
+      'for themselves.\nHis name was Martin, and he did not enjoy parties.',
+    );
+    // As measured on a Xiaomi 15 Ultra.
+    final start = canStart(
+      ready: 4.2,
+      next: chunks.skip(1).map((chunk) => chunk.length),
+      rate: chunks.first.length / 4.2,
+      speed: 4.2 / 1.8,
+    );
+    expect(start, isTrue);
+  });
 }
