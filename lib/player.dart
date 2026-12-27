@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'gpu.dart';
 import 'model.dart';
+import 'pace.dart';
 import 'speech.dart';
 import 'text.dart';
 
@@ -38,10 +39,6 @@ class ReadingStatus {
   final bool busy;
   final bool paused;
 }
-
-/// How much speech to have ready before starting: a short title would be over
-/// before the next part is ready.
-const _startWith = 5.0;
 
 /// How far ahead to make speech. Making all of a long page at once would heat
 /// the phone, and be wasted if you stop early.
@@ -254,6 +251,31 @@ class Reader extends BaseAudioHandler {
     }
   }
 
+  /// Loads the voice before it is needed, if it has been downloaded.
+  void loadVoice() {
+    final options = this.options;
+    _last = _last.then((_) async {
+      try {
+        final root = await getApplicationSupportDirectory();
+        if (_busy || !options.model.isInstalled(root)) return;
+        await _open(
+          engineOptions(options.model, root, threads: options.threads),
+        );
+      } catch (_) {
+        // Reading tries again, and shows what is wrong.
+      }
+    });
+  }
+
+  Future<void> _open(EngineOptions wanted) async {
+    if (_loaded == wanted) return;
+    await _speech?.stop();
+    _speech = null;
+    _loaded = null;
+    _speech = await Speech.start(wanted);
+    _loaded = wanted;
+  }
+
   Future<void> _load(ReadingOptions options, bool Function() stopped) async {
     final model = options.model;
     final root = await getApplicationSupportDirectory();
@@ -282,11 +304,7 @@ class Reader extends BaseAudioHandler {
     final wanted = engineOptions(model, root, threads: options.threads);
     if (stopped() || _loaded == wanted) return;
     _show('Loading the voice model…');
-    await _speech?.stop();
-    _speech = null;
-    _loaded = null;
-    _speech = await Speech.start(wanted);
-    _loaded = wanted;
+    await _open(wanted);
   }
 
   Future<void> _closeGpu() async {
@@ -334,6 +352,8 @@ class Reader extends BaseAudioHandler {
   ) async {
     bool stopped() => run != _run;
     final speech = _speech!;
+    final wait = Stopwatch()..start();
+    var characters = 0, waited = 0.0;
     final folder = Directory(
       p.join((await getTemporaryDirectory()).path, 'speech'),
     );
@@ -355,16 +375,24 @@ class Reader extends BaseAudioHandler {
       if (stopped()) return;
       made += clip.seconds;
       took += clip.took;
+      characters += chunk.length;
       if (i == 0) first = clip.took;
       _seconds.add(clip.seconds);
       final last = i == chunks.length - 1;
       final source = AudioSource.file(path);
       if (!_started) {
         ready.add(source);
-        if (made >= _startWith || last) {
+        final start = canStart(
+          ready: made,
+          next: chunks.skip(i + 1).map((chunk) => chunk.length),
+          rate: characters / made,
+          speed: made / took,
+        );
+        if (start) {
           await _player.setAudioSources(ready);
           if (stopped()) return;
           _started = true;
+          waited = wait.elapsedMilliseconds / 1000;
           if (!_paused) unawaited(_player.play());
         }
       } else {
@@ -383,7 +411,9 @@ class Reader extends BaseAudioHandler {
         results:
             '${(made / took).toStringAsFixed(2)}× as fast as speech\n'
             '${made.toStringAsFixed(1)} s of speech made in ${took.toStringAsFixed(1)} s\n'
-            'First part took ${first.toStringAsFixed(1)} s, loading ${speech.loadTime.toStringAsFixed(1)} s\n'
+            'Speech started after ${waited.toStringAsFixed(1)} s'
+            ' (the first part took ${first.toStringAsFixed(1)} s)\n'
+            'Loading the voice took ${speech.loadTime.toStringAsFixed(1)} s\n'
             'Pauses to wait for speech: $gaps\n'
             '${_loaded!.modelFile}, ${_loaded!.threads} threads'
             '${options.gpu ? '\nParts made on the GPU: $onGpu' : ''}'

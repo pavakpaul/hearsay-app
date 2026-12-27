@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hearsay/pace.dart';
 import 'package:hearsay/text.dart';
 
 void main() {
@@ -50,5 +51,28 @@ void main() {
       'https://example.com/a',
     );
     expect(findLink('no link'), isNull);
+  });
+
+  test('cuts a long first sentence short at a natural place', () {
+    const long =
+        'After months of testing on three different phones, we finally found '
+        'out why the battery drained so quickly, and it was not what anyone '
+        'on the team had expected when we started.';
+    final chunks = chunkText(long);
+    expect(chunks.first, 'After months of testing on three different phones,');
+    expect(chunks.join(' '), long);
+    expect(chunkText('It cost 1,000 dollars at 10:30 today.'), hasLength(1));
+    final whole = 'word ' * 30;
+    expect(chunkText(whole), [whole.trim()]);
+  });
+
+  test('starts speaking only when the next parts will be ready in time', () {
+    bool start(double ready, List<int> next, double speed) =>
+        canStart(ready: ready, next: next, rate: 20, speed: speed);
+    expect(start(1, [], 1), isTrue);
+    expect(start(4, [100, 150], 1.8), isTrue); // 5 s, made in under 4
+    expect(start(1, [200], 1.8), isFalse); // a short title
+    expect(start(4, [100, 300, 300], 0.8), isFalse); // slower than speech
+    expect(start(10, [300, 300], 0.8), isTrue); // but it doesn't wait forever
   });
 }

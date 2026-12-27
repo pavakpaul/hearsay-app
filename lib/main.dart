@@ -26,6 +26,7 @@ Future<void> main() async {
   } on MissingPluginException {
     // Then the GPU isn't used.
   }
+  reader.loadVoice();
   runApp(HearsayApp(reader));
 }
 

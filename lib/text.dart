@@ -39,6 +39,32 @@ Iterable<String> _splitLong(String sentence) sync* {
   if (rest.isNotEmpty) yield rest;
 }
 
+final _pause = RegExp(r'[,;:—](?=\s)');
+final _connective = RegExp(
+  r'\s(?=(?:and|but|or|because|which|who|that|when|while|where|if|so|to|for|with)\s)',
+);
+
+/// The first parts are cut short where the sentence allows it, so that speech
+/// starts sooner. Returns the whole sentence if there is no good place.
+List<String> _splitEarly(String sentence, int count) {
+  const limits = [100, 150, 200];
+  if (count >= limits.length || sentence.length <= limits[count]) {
+    return [sentence];
+  }
+  // Very short pieces sound unnatural.
+  bool fits(int cut) => cut >= 30 && sentence.length - cut >= 20;
+  final head = sentence.substring(0, limits[count] + 1);
+  for (final place in [_pause, _connective]) {
+    final cuts = place.allMatches(head).map((m) => m.end).where(fits);
+    if (cuts.isEmpty) continue;
+    return [
+      sentence.substring(0, cuts.last).trim(),
+      ..._splitEarly(sentence.substring(cuts.last).trim(), count + 1),
+    ];
+  }
+  return [sentence];
+}
+
 /// How long several sentences together may be. The first parts are short, so
 /// that each is ready before the one before it has been spoken.
 int _joined(int count) => count <= 2 ? 120 : (count == 3 ? 200 : maxChunk);
@@ -53,7 +79,9 @@ List<String> chunkText(String text) {
         .trim();
     if (!_speakable.hasMatch(paragraph)) continue;
     var startsParagraph = true;
-    for (final piece in _sentences(paragraph).expand(_splitLong)) {
+    for (final piece in _sentences(
+      paragraph,
+    ).expand(_splitLong).expand((piece) => _splitEarly(piece, chunks.length))) {
       if (!_speakable.hasMatch(piece)) continue;
       // The first chunk is a single sentence, so that speech starts sooner.
       final joins =
