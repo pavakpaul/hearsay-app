@@ -1,8 +1,21 @@
 # Hearsay for Android
 
-Reads shared posts, web pages and text aloud with [Kokoro](https://github.com/hexgrad/kokoro), on your phone. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
+**Private text to speech.** Hearsay reads web pages, posts and any text aloud with a natural voice, [Kokoro](https://github.com/hexgrad/kokoro), that runs on your phone. What you listen to is not sent to a speech service. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
 
 **This is an early version.** It reads English only, and has only been tested on a Xiaomi 15 Ultra.
+
+## Privacy
+
+- **Speech is made on your phone.** Your text is not sent anywhere to be read.
+- **No account, no ads, and no analytics** in Hearsay.
+- **It works offline** for text, once the voice is downloaded.
+- **Few permissions.** It can't see your files, contacts, location or microphone.
+- **Open source**, so you can check all of this.
+
+Hearsay uses the internet for two things:
+
+- **The voice** is downloaded once from GitHub.
+- **Links you open** load from their website, as in a browser. That site sees your visit, and may have its own ads and trackers. Hearsay keeps its cookies, so that you stay logged in. To remove them, clear the app's storage in Android's settings. That removes the voice too.
 
 ## Install
 
@@ -18,7 +31,7 @@ Download the `.apk` file from the [latest release](https://github.com/pavakpaul/
 
 Reading goes on with the screen off or in another app. Pause, skip, go back 5 seconds and stop on the lock screen or with headset buttons.
 
-The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly. Once the voice is downloaded, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would, and the app keeps the website's cookies, so that you stay logged in. To remove them, clear the app's storage in Android's settings. That removes the voice model too.
+The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly.
 
 ## Build
 
