@@ -112,7 +112,9 @@ class _PageReaderState extends State<PageReader> {
       final script = await _script;
       if (!mounted) return;
       // A message channel would also be open to the advertisements in a page.
-      Object? found = await _page.runJavaScriptReturningResult(script);
+      Object? found = await _page
+          .runJavaScriptReturningResult(script)
+          .timeout(const Duration(seconds: 10));
       // Android gives the text as JSON once more.
       for (var i = 0; i < 2 && found is String; i++) {
         found = jsonDecode(found);
@@ -124,6 +126,8 @@ class _PageReaderState extends State<PageReader> {
       // The page was changing; the next attempt may work.
     } on FormatException {
       // There is no page yet.
+    } on TimeoutException {
+      if (_asked) _show('This page is too busy. Try again in a moment.');
     } finally {
       _extracting = false;
     }

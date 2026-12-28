@@ -60,8 +60,10 @@
   const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + p.textContent.length, 0);
   const roots = [...document.querySelectorAll('article, main, [role="main"]')];
   const root = roots.reduce((best, e) => (size(e) > size(best) ? e : best), document.createElement('div'));
-  // Several articles next to each other are a list, such as a front page.
-  const list = roots.some((e) => !e.contains(root) && !root.contains(e) && size(e) > size(root) / 2);
+  // Several articles next to each other are a list, such as a front page. But
+  // comments can be articles too, below a post with the title of the page.
+  const others = roots.filter((e) => !e.contains(root) && !root.contains(e) && size(e) > size(root) / 2);
+  const list = others.length > 1 && !root.querySelector('h1');
   const found = size(root) > 0 && !list;
   const whole = found ? root : document.body || document.documentElement;
   let parts = blocks(whole);

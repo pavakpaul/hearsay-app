@@ -9,7 +9,8 @@ Hearsay's own source code is under the MIT License. The built app as a whole is 
 | Other parts of sherpa-onnx: OpenFst, kaldifst, kaldi-decoder, kaldi-native-fbank, simple-sentencepiece, piper-phonemize, hclust-cpp and JSON for Modern C++ | Apache-2.0, MIT and BSD-2-Clause | `assets/licenses/sherpa-onnx-parts.txt`, and the versions are in sherpa-onnx's `cmake` folder |
 | ONNX Runtime 1.32.0, changed by the patches in `tool/onnxruntime` | MIT | https://github.com/microsoft/onnxruntime/tree/v1.32.0 |
 | Dawn, in ONNX Runtime, changed by a patch in `tool/onnxruntime` | BSD-3-Clause | https://dawn.googlesource.com/dawn |
-| SPIRV-Headers, SPIRV-Tools and Vulkan-Headers, in Dawn | Apache-2.0 and MIT | `assets/licenses/dawn-parts.txt` |
+| Other parts of ONNX Runtime, such as Abseil, Protocol Buffers and Eigen | Various, among them Apache-2.0, BSD-3-Clause, MIT and MPL-2.0 | `assets/licenses/onnxruntime-parts.txt` |
+| SPIRV-Headers, SPIRV-Tools and Vulkan-Headers, in Dawn | Apache-2.0, MIT and others | `assets/licenses/dawn-parts.txt` |
 | Flutter, and the packages in `pubspec.yaml` | BSD-3-Clause, MIT and Apache-2.0 | https://pub.dev |
 
 The Kokoro-82M model (Apache-2.0) is not included. The app downloads it from the releases of sherpa-onnx, and the version for the GPU from Hearsay's own releases.

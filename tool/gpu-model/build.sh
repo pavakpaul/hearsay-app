@@ -8,6 +8,7 @@ mkdir -p "$work"
 get() { # <address> <file> <sha256>
   [ -f "$work/$2" ] || {
     curl -fL --retry 3 -o "$work/$2.partial" "$1"
+    echo "$3  $work/$2.partial" | sha256sum -c
     mv "$work/$2.partial" "$work/$2"
   }
   echo "$3  $work/$2" | sha256sum -c
