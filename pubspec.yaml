@@ -46,6 +46,7 @@ dependencies:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   ffi: ^2.2.0
+  kuromoji: ^1.0.5
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearsay/pace.dart';
 import 'package:hearsay/text.dart';
+import 'package:hearsay/voices.dart';
 
 void main() {
   test('starts with a single sentence and joins later ones', () {
@@ -205,12 +206,43 @@ void main() {
         text.replaceAll(' ', ''),
       );
     }
-    // Chinese and English stay in long parts.
-    expect(chunkText('${'这是一个很长的句子' * 30}。').first.length, greaterThan(200));
+    // Chinese is cut where Kokoro has to, and English stays in long parts.
+    expect(
+      chunkText('${'这是一个很长的句子' * 30}。').first.length,
+      inInclusiveRange(80, 100),
+    );
     expect(
       chunkText('One. Two. Three. ${'some words and ' * 40}')
           .any((c) => c.length > 250),
       isTrue,
+    );
+  });
+
+  test('splits other languages', () {
+    expect(chunkText('नमस्ते दुनिया। यह दूसरा वाक्य है।', Language.hindi), [
+      'नमस्ते दुनिया।',
+      'यह दूसरा वाक्य है।',
+    ]);
+    expect(
+      chunkText('« Bonjour ! » dit Mme. Dupont. Il part.', Language.french),
+      ['« Bonjour ! »', 'dit Mme. Dupont. Il part.'],
+    );
+    expect(chunkText('¿Qué tal? ¡Hola!', Language.spanish), [
+      '¿Qué tal?',
+      '¡Hola!',
+    ]);
+    final hindi = 'यह एक बहुत लंबा वाक्य है ' * 20;
+    expect(chunkText(hindi, Language.hindi).length, lessThan(6));
+    expect(chunkText(hindi).length, greaterThan(20));
+  });
+
+  test('starts soon in Japanese', () {
+    expect(
+      chunkText(
+        '今朝は天気がとても良かったので、友達と一緒に市場へ行って、パンとりんごを買いました。',
+        Language.japanese,
+      ),
+      ['今朝は天気がとても良かったので、友達と一緒に市場へ行って、', 'パンとりんごを買いました。'],
     );
   });
 }

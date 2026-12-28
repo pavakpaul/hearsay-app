@@ -2,7 +2,7 @@
 
 **Private text to speech.** Hearsay reads web pages, posts and any text aloud with a natural voice, [Kokoro](https://github.com/hexgrad/kokoro), that runs on your phone. What you listen to is not sent to a speech service. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
 
-**This is an early version.** It reads English only, and has only been tested on a Xiaomi 15 Ultra.
+**This is an early version.** It has only been tested on a Xiaomi 15 Ultra.
 
 ## Privacy
 
@@ -26,6 +26,8 @@ Download the `.apk` file from the [latest release](https://github.com/pavakpaul/
 - **Share** a Reddit post, a comment or another link with Hearsay. It opens the page, takes the main text and reads it.
 - **Select text** in an app and choose **Read with Hearsay** from the selection menu. It starts in the background, so you stay in that app.
 - **Paste** text or a link.
+
+It reads **English** (US and UK), **Chinese**, **French**, **Hindi**, **Italian**, **Japanese**, **Brazilian Portuguese** and **Spanish**. Choose the language of the text under the voice settings; Hearsay doesn't detect it. English sounds best, as Kokoro learned from much less speech in the others.
 
 **Save audio** makes an `.m4a` file in the Downloads folder instead (Android 10 or later).
 
@@ -68,6 +70,8 @@ The tags `gpu-model-*` and `gpu-runtime-*` publish what the GPU needs. See `tool
 | `lib/main.dart` | The screen |
 | `lib/player.dart` | The queue, playback and lock screen controls |
 | `lib/speech.dart` | Kokoro, in an isolate |
+| `lib/voices.dart` | The languages and voices |
+| `lib/japanese.dart` | Turning Japanese text into sounds |
 | `lib/gpu.dart`, `android/app/src/main/cpp` | Running Kokoro on the GPU |
 | `lib/model.dart` | Downloading and checking the voice model |
 | `lib/reader.dart`, `assets/extract.js` | Taking the main text from a page |

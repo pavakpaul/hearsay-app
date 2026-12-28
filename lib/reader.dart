@@ -175,7 +175,7 @@ class _PageReaderState extends State<PageReader> {
   void _receive(bool sure, String text) {
     if (!mounted || _done) return;
     if (!sure && !_asked) {
-      _unsure = text.length > 200;
+      _unsure = text.length > 60;
       return;
     }
     if (text.trim().isEmpty) {

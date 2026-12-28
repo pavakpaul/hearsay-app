@@ -4,12 +4,14 @@
   const block = 'br, p, div, li, tr, td, th, dt, dd, pre, blockquote, h1, h2, h3, h4, h5, h6';
   const clean = (element) => {
     const copy = element.cloneNode(true);
-    copy.querySelectorAll('script, style, noscript, sup.reference, .mw-editsection, .headerlink, button, svg').forEach((e) => e.remove());
+    copy.querySelectorAll('script, style, noscript, rt, rp, sup.reference, .mw-editsection, .headerlink, button, svg').forEach((e) => e.remove());
     // Otherwise the words around them become one word.
     copy.querySelectorAll(block).forEach((e) => { e.before(' '); e.after(' '); });
     return copy.textContent.replace(/\s+/g, ' ').trim();
   };
   const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar, .vector-menu, .minerva__tab-container';
+  // Hints above Japanese words would be read as well as the words.
+  for (const e of document.querySelectorAll('rt, rp')) e.style.display = 'none';
   const linked = (e) => [...e.querySelectorAll('a')].reduce((sum, a) => sum + a.textContent.trim().length, 0);
   const blocks = (root) => {
     const inside = (e, selector) => {
@@ -60,7 +62,9 @@
     if (all.length) return result(true, all.map((e) => e.innerText));
   }
 
-  const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + p.textContent.length, 0);
+  // Chinese and Japanese say as much with a third of the characters.
+  const amount = (text) => text.length + 2 * (text.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+  const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + amount(p.textContent), 0);
   const roots = [...document.querySelectorAll('article, main, [role="main"]')];
   const most = Math.max(0, ...roots.map(size));
   // The innermost one, as <main> often has more around the article.
@@ -74,12 +78,12 @@
   let parts = blocks(whole);
   // Some pages have their text outside of paragraphs. Without an article, that
   // also gives the menus, so then only if there is nothing better.
-  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  const length = parts.reduce((sum, part) => sum + amount(part), 0);
   const all = whole.innerText || '';
-  if (length < (found ? all.length / 4 : 200)) {
+  if (length < (found ? amount(all) / 4 : Math.max(200, amount(all) / 10))) {
     const links = new Set([...document.links].map((e) => e.textContent.trim()));
     const lines = all.split('\n').filter((line) => found || !links.has(line.trim())).join('\n');
-    parts = [lines.trim().length > 200 ? lines : all];
+    parts = [amount(lines.trim()) > 200 ? lines : all];
   }
   const title = document.querySelector('h1');
   if (title && !parts.some((part) => part.split('\n').some((line) => line.trim() === clean(title)))) parts.unshift(clean(title));

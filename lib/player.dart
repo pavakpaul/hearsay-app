@@ -17,6 +17,7 @@ import 'model.dart';
 import 'pace.dart';
 import 'speech.dart';
 import 'text.dart';
+import 'voices.dart';
 
 typedef ReadingOptions = ({
   KokoroModel model,
@@ -121,7 +122,7 @@ class Reader extends BaseAudioHandler {
   ReadingOptions options = (
     model: KokoroModel.full,
     threads: 6,
-    voice: voices.values.first,
+    voice: allVoices.first.id,
     gpu: false,
   );
 
@@ -183,7 +184,11 @@ class Reader extends BaseAudioHandler {
           orElse: () => options.model,
         ),
         threads: known(threadCounts, saved['threads'], options.threads),
-        voice: known(voices.values, saved['voice'], options.voice),
+        voice: known(
+          allVoices.map((voice) => voice.id),
+          saved['voice'],
+          options.voice,
+        ),
         gpu: Gpu.instance != null && saved['gpu'] == true,
       );
     } catch (_) {
@@ -467,7 +472,7 @@ class Reader extends BaseAudioHandler {
     if (stopped()) return;
     Gpu.instance?.stop(false);
     try {
-      final chunks = chunkText(text);
+      final chunks = chunkText(text, voiceOf(options.voice).language);
       if (_made != null) {
         _export();
       } else if (chunks.isNotEmpty) {

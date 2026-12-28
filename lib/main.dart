@@ -9,8 +9,8 @@ import 'help.dart';
 import 'model.dart';
 import 'player.dart';
 import 'reader.dart';
-import 'speech.dart';
 import 'text.dart';
+import 'voices.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,6 +31,7 @@ Stream<LicenseEntry> _licenses() async* {
     'GPL-3.0': 'eSpeak NG, and the app as a whole',
     'onnxruntime': 'ONNX Runtime',
     'onnxruntime-parts': 'ONNX Runtime (parts by others)',
+    'japanese': 'Japanese dictionary and rules',
     'dawn': 'Dawn',
     'dawn-parts': 'Dawn (parts by others)',
     'sherpa-onnx-parts': 'sherpa-onnx (parts by others)',
@@ -183,183 +184,210 @@ class _HomePageState extends State<HomePage> {
     builder: (context, status, _) => _screen(context, status),
   );
 
-  Widget _screen(BuildContext context, ReadingStatus status) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Hearsay'),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.help_outline),
-          tooltip: 'Help',
-          onPressed: () => Navigator.of(context).push<void>(
-            MaterialPageRoute(builder: (_) => HelpPage(canSave: _canSave)),
-          ),
-        ),
-        IconButton(
-          icon: const Icon(Icons.info_outline),
-          tooltip: 'Licenses',
-          onPressed: () => showLicensePage(
-            context: context,
-            applicationName: 'Hearsay',
-            applicationLegalese: 'github.com/pavakpaul/hearsay-app',
-          ),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          TextField(
-            controller: _text,
-            minLines: 5,
-            maxLines: 10,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'Text or link',
+  Widget _screen(BuildContext context, ReadingStatus status) {
+    final voice = voiceOf(_reader.options.voice);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Hearsay'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.help_outline),
+            tooltip: 'Help',
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => HelpPage(canSave: _canSave)),
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: status.silent
-                      ? null
-                      : !status.busy
-                      ? _read
-                      : status.paused
-                      ? _reader.play
-                      : _reader.pause,
-                  icon: Icon(
-                    !status.busy || status.silent
-                        ? Icons.volume_up
-                        : status.paused
-                        ? Icons.play_arrow
-                        : Icons.pause,
-                  ),
-                  label: Text(
-                    !status.busy || status.silent
-                        ? 'Read aloud'
-                        : status.paused
-                        ? 'Resume'
-                        : 'Pause',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                icon: const Icon(Icons.replay_5),
-                tooltip: 'Back 5 seconds',
-                onPressed: status.started ? _reader.rewind : null,
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: status.busy ? _reader.stop : null,
-                child: const Text('Stop'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ValueListenableBuilder(
-            valueListenable: _reader.speed,
-            builder: (context, speed, _) => MergeSemantics(
-              child: Row(
-                children: [
-                  const Text('Speed'),
-                  Expanded(
-                    child: Slider(
-                      min: minSpeed,
-                      max: maxSpeed,
-                      divisions: 15, // steps of 0.1
-                      value: speed,
-                      semanticFormatterCallback: (speed) =>
-                          '${speed.toStringAsFixed(1)} times',
-                      onChanged: _reader.setSpeed,
-                      onChangeEnd: (_) => _reader.saveSettings(),
-                    ),
-                  ),
-                  ExcludeSemantics(child: Text('${speed.toStringAsFixed(1)}×')),
-                ],
-              ),
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'Licenses',
+            onPressed: () => showLicensePage(
+              context: context,
+              applicationName: 'Hearsay',
+              applicationLegalese: 'github.com/pavakpaul/hearsay-app',
             ),
           ),
-          if (_canSave)
-            ValueListenableBuilder(
-              valueListenable: _reader.saveStatus,
-              builder: (context, saving, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextButton.icon(
-                    onPressed: status.silent ? null : _save,
-                    icon: const Icon(Icons.download),
-                    label: const Text('Save audio'),
-                  ),
-                  if (saving != null) Text(saving),
-                  const SizedBox(height: 12),
-                ],
-              ),
-            ),
-          Text(status.message),
-          if (status.progress != null)
-            LinearProgressIndicator(value: status.progress),
-          if (status.results.isNotEmpty)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: SelectableText(status.results),
-              ),
-            ),
-          const Divider(height: 32),
-          Text('Model', style: Theme.of(context).textTheme.labelLarge),
-          SegmentedButton<KokoroModel>(
-            segments: [
-              for (final model in KokoroModel.values)
-                ButtonSegment(
-                  value: model,
-                  label: Text('${model.label} (${model.size})'),
-                ),
-            ],
-            selected: {_reader.options.model},
-            onSelectionChanged: status.busy
-                ? null
-                : (value) => _choose(model: value.first),
-          ),
-          const SizedBox(height: 12),
-          Text('CPU threads', style: Theme.of(context).textTheme.labelLarge),
-          SegmentedButton<int>(
-            segments: [
-              for (final threads in threadCounts)
-                ButtonSegment(value: threads, label: Text('$threads')),
-            ],
-            selected: {_reader.options.threads},
-            onSelectionChanged: status.busy
-                ? null
-                : (value) => _choose(threads: value.first),
-          ),
-          const SizedBox(height: 12),
-          DropdownMenu(
-            label: const Text('Voice'),
-            initialSelection: _reader.options.voice,
-            enabled: !status.busy,
-            dropdownMenuEntries: [
-              for (final MapEntry(key: name, value: voice) in voices.entries)
-                DropdownMenuEntry(value: voice, label: name),
-            ],
-            onSelected: (voice) => _choose(voice: voice),
-          ),
-          if (Gpu.instance != null)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Save battery'),
-              subtitle: const Text(
-                'Makes speech on the GPU. The phone may stutter slightly. '
-                'Downloads ${GpuModel.size} the first time.',
-              ),
-              value: _reader.options.gpu,
-              onChanged: status.busy ? null : (value) => _choose(gpu: value),
-            ),
         ],
       ),
-    ),
-  );
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextField(
+              controller: _text,
+              minLines: 5,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'Text or link',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: status.silent
+                        ? null
+                        : !status.busy
+                        ? _read
+                        : status.paused
+                        ? _reader.play
+                        : _reader.pause,
+                    icon: Icon(
+                      !status.busy || status.silent
+                          ? Icons.volume_up
+                          : status.paused
+                          ? Icons.play_arrow
+                          : Icons.pause,
+                    ),
+                    label: Text(
+                      !status.busy || status.silent
+                          ? 'Read aloud'
+                          : status.paused
+                          ? 'Resume'
+                          : 'Pause',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(Icons.replay_5),
+                  tooltip: 'Back 5 seconds',
+                  onPressed: status.started ? _reader.rewind : null,
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: status.busy ? _reader.stop : null,
+                  child: const Text('Stop'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder(
+              valueListenable: _reader.speed,
+              builder: (context, speed, _) => MergeSemantics(
+                child: Row(
+                  children: [
+                    const Text('Speed'),
+                    Expanded(
+                      child: Slider(
+                        min: minSpeed,
+                        max: maxSpeed,
+                        divisions: 15, // steps of 0.1
+                        value: speed,
+                        semanticFormatterCallback: (speed) =>
+                            '${speed.toStringAsFixed(1)} times',
+                        onChanged: _reader.setSpeed,
+                        onChangeEnd: (_) => _reader.saveSettings(),
+                      ),
+                    ),
+                    ExcludeSemantics(
+                      child: Text('${speed.toStringAsFixed(1)}×'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_canSave)
+              ValueListenableBuilder(
+                valueListenable: _reader.saveStatus,
+                builder: (context, saving, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextButton.icon(
+                      onPressed: status.silent ? null : _save,
+                      icon: const Icon(Icons.download),
+                      label: const Text('Save audio'),
+                    ),
+                    if (saving != null) Text(saving),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+            Text(status.message),
+            if (status.progress != null)
+              LinearProgressIndicator(value: status.progress),
+            if (status.results.isNotEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: SelectableText(status.results),
+                ),
+              ),
+            const Divider(height: 32),
+            Text('Model', style: Theme.of(context).textTheme.labelLarge),
+            SegmentedButton<KokoroModel>(
+              segments: [
+                for (final model in KokoroModel.values)
+                  ButtonSegment(
+                    value: model,
+                    label: Text('${model.label} (${model.size})'),
+                  ),
+              ],
+              selected: {_reader.options.model},
+              onSelectionChanged: status.busy
+                  ? null
+                  : (value) => _choose(model: value.first),
+            ),
+            const SizedBox(height: 12),
+            Text('CPU threads', style: Theme.of(context).textTheme.labelLarge),
+            SegmentedButton<int>(
+              segments: [
+                for (final threads in threadCounts)
+                  ButtonSegment(value: threads, label: Text('$threads')),
+              ],
+              selected: {_reader.options.threads},
+              onSelectionChanged: status.busy
+                  ? null
+                  : (value) => _choose(threads: value.first),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 16,
+              children: [
+                DropdownMenu(
+                  label: const Text('Language'),
+                  initialSelection: voice.language,
+                  enabled: !status.busy,
+                  requestFocusOnTap: false,
+                  dropdownMenuEntries: [
+                    for (final language in Language.values)
+                      DropdownMenuEntry(value: language, label: language.label),
+                  ],
+                  onSelected: (language) {
+                    if (language == null || language == voice.language) return;
+                    _choose(voice: language.voices.first.id);
+                  },
+                ),
+                DropdownMenu(
+                  key: ValueKey(voice.language), // to show the new first voice
+                  label: const Text('Voice'),
+                  initialSelection: voice.id,
+                  enabled: !status.busy,
+                  requestFocusOnTap: false,
+                  dropdownMenuEntries: [
+                    for (final voice in voice.language.voices)
+                      DropdownMenuEntry(value: voice.id, label: voice.name),
+                  ],
+                  onSelected: (id) => _choose(voice: id),
+                ),
+              ],
+            ),
+            if (Gpu.instance != null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Save battery'),
+                subtitle: const Text(
+                  'Makes speech on the GPU. The phone may stutter slightly. '
+                  'Downloads ${GpuModel.size} the first time.',
+                ),
+                value: _reader.options.gpu,
+                onChanged: status.busy ? null : (value) => _choose(gpu: value),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -7,18 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart';
 
 import 'gpu.dart';
+import 'japanese.dart';
 import 'model.dart';
-
-/// English voices, with their numbers in the model.
-const voices = {
-  'Heart': 3,
-  'Bella': 2,
-  'Nicole': 6,
-  'Sarah': 9,
-  'Fenrir': 14,
-  'Michael': 16,
-  'Puck': 18,
-};
+import 'voices.dart';
 
 typedef EngineOptions = ({
   String folder,
@@ -96,6 +87,8 @@ Future<void> _run((SendPort, EngineOptions) start) async {
   final clock = Stopwatch()..start();
   initBindings();
   final gpu = options.gpu ? Gpu.instance! : null;
+  Japanese? japanese;
+  _prepare(options.folder);
   final OfflineTts tts;
   gpu?.use(true);
   try {
@@ -116,7 +109,16 @@ Future<void> _run((SendPort, EngineOptions) start) async {
         request as (String, int, String, SendPort);
     try {
       clock.reset();
-      final audio = tts.generate(text: text, sid: voice);
+      final language = voiceOf(voice).language;
+      final audio = tts.generateWithConfig(
+        text: language == Language.japanese
+            ? (japanese ??= await Japanese.load()).encode(text)
+            : text,
+        config: OfflineTtsGenerationConfig(
+          sid: voice,
+          extra: {'lang': language.code},
+        ),
+      );
       final took = clock.elapsedMicroseconds / 1e6;
       switch (gpu?.takeResult()) {
         case GpuResult.stopped:
@@ -155,6 +157,24 @@ Future<void> _run((SendPort, EngineOptions) start) async {
 Float32List _quieter(Float32List samples) =>
     Float32List.fromList([for (final sample in samples) sample * 0.805]);
 
+const _tokens = 'hearsay-tokens.txt', _japanese = 'hearsay-japanese.txt';
+
+/// Adds the lists that Japanese needs to the model in [folder].
+void _prepare(String folder) {
+  final tokens = File(p.join(folder, 'tokens.txt')).readAsStringSync();
+  for (final (name, text) in [
+    (_tokens, namedSpace(tokens)),
+    (_japanese, soundList()),
+  ]) {
+    final file = File(p.join(folder, name));
+    if (file.existsSync() && file.readAsStringSync() == text) continue;
+    // Renamed when complete, as another isolate may be reading it.
+    File('${file.path}.${Isolate.current.hashCode}')
+      ..writeAsStringSync(text)
+      ..renameSync(file.path);
+  }
+}
+
 OfflineTts openKokoro(EngineOptions options) {
   String file(String name) => p.join(options.folder, name);
   return OfflineTts(
@@ -163,9 +183,13 @@ OfflineTts openKokoro(EngineOptions options) {
         kokoro: OfflineTtsKokoroModelConfig(
           model: file(options.modelFile),
           voices: file('voices.bin'),
-          tokens: file('tokens.txt'),
+          tokens: file(_tokens),
           dataDir: file('espeak-ng-data'),
-          lexicon: '${file('lexicon-us-en.txt')},${file('lexicon-zh.txt')}',
+          lexicon: [
+            'lexicon-us-en.txt',
+            'lexicon-zh.txt',
+            _japanese,
+          ].map(file).join(','),
         ),
         numThreads: options.threads,
         debug: false,

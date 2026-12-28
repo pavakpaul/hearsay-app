@@ -39,6 +39,14 @@ class HelpPage extends StatelessWidget {
             'Tap Read aloud.',
           ]),
           const _Topic(
+            Icons.translate,
+            'Listen in another language',
+            [],
+            after:
+                'Choose the language of the text at the bottom of the first '
+                'screen. With the wrong one, words sound strange.',
+          ),
+          const _Topic(
             Icons.headphones,
             'While you listen',
             [],

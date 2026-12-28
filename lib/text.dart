@@ -3,17 +3,19 @@ library;
 
 import 'dart:math';
 
+import 'voices.dart';
+
 /// In characters of plain English, see [_costs].
 const maxChunk = 300;
 
 final _abbreviation = RegExp(
-  r'''(?:^|[\s("'“])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|inc|ltd|co|dept|gov|gen|sen|rep|[a-z])\.$''',
+  r'''(?:^|[\s("'“])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|inc|ltd|co|dept|gov|gen|sen|rep|sra|dra|srta|ud|uds|mme|mlle|sig|dott|[a-z])\.$''',
   caseSensitive: false,
 );
 // Only looks from the first of several marks. Trying again from each of them
 // would freeze the app on a very long row of dots.
 final _sentenceEnd = RegExp(
-  r'''(?<![.!?…])[.!?…]+["'”’)\]]*(?=\s)|[。！？]+[”’」』）]*''',
+  r'''(?<![.!?…।॥])[.!?…।॥]+(?:["'”’)\]]|\s?»)*(?=\s)|[。！？]+[”’」』）]*''',
 );
 // Not every language has spaces around links, so its letters end one too.
 final _link = RegExp(
@@ -39,7 +41,7 @@ List<String> _sentences(String paragraph) {
 ///
 /// The voice says "7" as "seven", and foreign letters by their names. Kokoro
 /// takes 510 sounds at once, and sherpa-onnx can close the whole app at more.
-Iterable<int> _costs(String text) sync* {
+Iterable<int> _costs(String text, Language language) sync* {
   var letters = 0; // so far in this word
   var spelled = false; // letter by letter, such as "www" and "HTML"
   for (var i = 0; i < text.length; i++) {
@@ -60,11 +62,15 @@ Iterable<int> _costs(String text) sync* {
       < 0x80 => 6, // such as % and @
       >= 0xC0 && < 0x100 => 2, // the usual letters with accents
       >= 0x100 && < 0x250 => 8, // the others
+      0xA0 || 0xA1 || 0xAB || 0xBB || 0xBF => 1, // ¡«»¿
       >= 0x2010 && <= 0x2027 => 1, // dashes and quotes
-      // The voice knows Chinese, and sherpa-onnx cuts it well.
-      >= 0x3000 && <= 0x303F || >= 0x3400 && <= 0x9FFF => 1,
+      // A Chinese voice takes about 4, and sherpa-onnx cuts it well.
+      >= 0x3400 && <= 0x9FFF => 3,
+      >= 0x3000 && <= 0x303F => 1,
+      >= 0x3040 && <= 0x30FF when language == Language.japanese => 2,
+      >= 0x0900 && <= 0x097F when language == Language.hindi => 2,
       0xFF01 || 0xFF08 || 0xFF09 || 0xFF0C || 0xFF1A || 0xFF1B || 0xFF1F => 1,
-      _ => 20,
+      _ => 26,
     };
   }
 }
@@ -82,13 +88,14 @@ bool _hasVowel(String text, int start) {
   return false;
 }
 
-int _cost(String text) => _costs(text).fold(0, (sum, cost) => sum + cost);
+int _cost(String text, Language language) =>
+    _costs(text, language).fold(0, (sum, cost) => sum + cost);
 
 /// How many characters of [text] fit in one chunk.
-int _fitting(String text) {
+int _fitting(String text, Language language) {
   var count = 0;
   var sum = 0;
-  for (final cost in _costs(text)) {
+  for (final cost in _costs(text, language)) {
     sum += cost;
     if (sum > maxChunk) break;
     count++;
@@ -97,9 +104,9 @@ int _fitting(String text) {
 }
 
 /// Breaks an overlong sentence at the last clause mark, else space, that fits.
-Iterable<String> _splitLong(String sentence) sync* {
+Iterable<String> _splitLong(String sentence, Language language) sync* {
   var rest = sentence;
-  for (int fit; (fit = _fitting(rest)) < rest.length;) {
+  for (int fit; (fit = _fitting(rest, language)) < rest.length;) {
     final head = rest.substring(0, fit);
     final clause = head.lastIndexOf(RegExp(r'[,;:—，；：、]')) + 1;
     final space = head.lastIndexOf(' ');
@@ -112,27 +119,33 @@ Iterable<String> _splitLong(String sentence) sync* {
   if (rest.isNotEmpty) yield rest;
 }
 
-final _pause = RegExp(r'[,;:—](?=\s)');
+final _pause = RegExp(r'[,;:—](?=\s)|[，、；：]');
 final _connective = RegExp(
   r'\s(?=(?:and|but|or|because|which|who|that|when|while|where|if|so|to|for|with)\s)',
 );
 
 /// The first parts are cut short where the sentence allows it, so that speech
 /// starts sooner. Returns the whole sentence if there is no good place.
-List<String> _splitEarly(String sentence, int count) {
+List<String> _splitEarly(String sentence, int count, Language language) {
   const limits = [100, 100, 200];
-  if (count >= limits.length || sentence.length <= limits[count]) {
+  // A character says more in these.
+  final scale = switch (language) {
+    Language.chinese || Language.japanese => 3,
+    _ => 1,
+  };
+  if (count >= limits.length || sentence.length <= limits[count] ~/ scale) {
     return [sentence];
   }
   // Very short pieces sound unnatural.
-  bool fits(int cut) => cut >= 30 && sentence.length - cut >= 20;
-  final head = sentence.substring(0, limits[count] + 1);
+  bool fits(int cut) =>
+      cut >= 30 ~/ scale && sentence.length - cut >= 20 ~/ scale;
+  final head = sentence.substring(0, limits[count] ~/ scale + 1);
   for (final place in [_pause, _connective]) {
     final cuts = place.allMatches(head).map((m) => m.end).where(fits);
     if (cuts.isEmpty) continue;
     return [
       sentence.substring(0, cuts.last).trim(),
-      ..._splitEarly(sentence.substring(cuts.last).trim(), count + 1),
+      ..._splitEarly(sentence.substring(cuts.last).trim(), count + 1, language),
     ];
   }
   return [sentence];
@@ -142,7 +155,7 @@ List<String> _splitEarly(String sentence, int count) {
 /// that each is ready before the one before it has been spoken.
 int _joined(int count) => count <= 2 ? 120 : (count == 3 ? 200 : maxChunk);
 
-List<String> chunkText(String text) {
+List<String> chunkText(String text, [Language language = Language.english]) {
   final chunks = <String>[];
   for (final raw in text.split(RegExp(r'\n+'))) {
     final paragraph = raw
@@ -152,15 +165,17 @@ List<String> chunkText(String text) {
         .trim();
     if (!_speakable.hasMatch(paragraph)) continue;
     var startsParagraph = true;
-    for (final piece in _sentences(
-      paragraph,
-    ).expand(_splitLong).expand((piece) => _splitEarly(piece, chunks.length))) {
+    for (final piece
+        in _sentences(paragraph)
+            .expand((sentence) => _splitLong(sentence, language))
+            .expand((piece) => _splitEarly(piece, chunks.length, language))) {
       if (!_speakable.hasMatch(piece)) continue;
       // The first chunk is a single sentence, so that speech starts sooner.
       final joins =
           !startsParagraph &&
           chunks.length > 1 &&
-          _cost(chunks.last) + _cost(piece) < _joined(chunks.length);
+          _cost(chunks.last, language) + _cost(piece, language) <
+              _joined(chunks.length);
       if (joins) {
         chunks.last = '${chunks.last} $piece';
       } else {
