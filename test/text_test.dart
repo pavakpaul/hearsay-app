@@ -176,4 +176,12 @@ void main() {
     expect(sharedQuote(link), isNull);
     expect(sharedQuote('A title https://a.com/b'), isNull);
   });
+
+  test('names a file after the text', () {
+    expect(fileName('What/is: "this"?\nMore'), 'What is this');
+    expect(fileName('../../etc'), 'etc');
+    expect(fileName('😀 !!'), 'Hearsay');
+    expect(fileName('word ' * 50).length, lessThanOrEqualTo(60));
+    expect(fileName('字' * 200), '字' * 30);
+  });
 }

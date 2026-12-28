@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +25,16 @@ typedef ReadingOptions = ({
   bool gpu, // to save battery
 });
 
+/// The files with all parts of a text.
+typedef _Made = ({String text, ReadingOptions options, List<String> parts});
+
+extension on _Made {
+  bool isFor(String text, ReadingOptions options) =>
+      this.text == text &&
+      this.options.model == options.model &&
+      this.options.voice == options.voice;
+}
+
 /// What the screen shows.
 @immutable
 class ReadingStatus {
@@ -34,6 +45,7 @@ class ReadingStatus {
     this.busy = false,
     this.paused = false,
     this.started = false,
+    this.silent = false,
   });
 
   final String message;
@@ -42,6 +54,7 @@ class ReadingStatus {
   final bool busy;
   final bool paused;
   final bool started; // there is something to hear
+  final bool silent; // only making an audio file
 }
 
 /// How far ahead to make speech, in seconds of listening. Making all of a long page at once would heat
@@ -112,6 +125,20 @@ class Reader extends BaseAudioHandler {
     gpu: false,
   );
 
+  /// What happens to the audio file that was asked for. Null if there is none.
+  final saveStatus = ValueNotifier<String?>(null);
+
+  static const _files = MethodChannel('hearsay/save');
+
+  /// Whether this phone can save audio files.
+  static Future<bool> canSave() async {
+    try {
+      return await _files.invokeMethod<bool>('canSave') ?? false;
+    } on MissingPluginException {
+      return false; // This platform has no way to save yet.
+    }
+  }
+
   /// How fast speech plays. It can change while reading.
   final speed = ValueNotifier(1.0);
 
@@ -132,6 +159,10 @@ class Reader extends BaseAudioHandler {
   var _ended = Completer<void>(); // when this reading is stopped
   var _started = false; // the player has something to play
   var _allMade = false;
+  var _silent = false; // making an audio file without playing it
+  var _saveAsked = false; // the reading is to be saved when it is all made
+  Future<void>? _saving;
+  _Made? _made; // the last speech that is complete, until the next reading
   final _seconds = <double>[]; // the length of each part
 
   static Future<File> _file(String name) async =>
@@ -215,6 +246,7 @@ class Reader extends BaseAudioHandler {
       busy: _busy,
       paused: _paused,
       started: _started,
+      silent: _silent,
     );
   }
 
@@ -226,13 +258,15 @@ class Reader extends BaseAudioHandler {
     playbackState.add(
       PlaybackState(
         controls: [
-          MediaControl.skipToPrevious,
-          _paused ? MediaControl.play : MediaControl.pause,
-          MediaControl.skipToNext,
-          _rewindControl,
+          if (!_silent) ...[
+            MediaControl.skipToPrevious,
+            _paused ? MediaControl.play : MediaControl.pause,
+            MediaControl.skipToNext,
+            _rewindControl,
+          ],
           MediaControl.stop,
         ],
-        androidCompactActionIndices: const [0, 1, 2],
+        androidCompactActionIndices: _silent ? const [0] : const [0, 1, 2],
         processingState: !_busy
             ? AudioProcessingState.idle
             : waiting
@@ -247,14 +281,38 @@ class Reader extends BaseAudioHandler {
     );
   }
 
-  Future<void> read(String text) async {
+  Future<void> read(String text) => _start(text, silent: false);
+
+  /// Makes an audio file of [text], or of what is being read now.
+  Future<void> save(String text) async {
+    if (_busy) {
+      if (_silent || _saveAsked || _saving != null) return;
+      _saveAsked = true;
+      saveStatus.value = 'It will be saved when all parts are ready.';
+      if (_allMade) _export();
+    } else {
+      await _start(text, silent: true);
+    }
+  }
+
+  Future<void> _start(String text, {required bool silent}) async {
     final options = this.options;
     this.text.value = text;
+    final made = _made;
     final run = _newRun(busy: true);
+    _silent = silent;
+    _saveAsked = silent;
+    saveStatus.value = null;
+    // It may have been read just now.
+    if (silent && made != null && made.isFor(text, options)) _made = made;
     _seconds.clear();
     // Not the text itself, which may be private: this is on the lock screen.
     mediaItem.add(
-      const MediaItem(id: 'reading', title: 'Reading aloud', artist: 'Hearsay'),
+      MediaItem(
+        id: 'reading',
+        title: silent ? 'Making an audio file' : 'Reading aloud',
+        artist: 'Hearsay',
+      ),
     );
     _show('Starting…', results: '');
     _publish();
@@ -274,23 +332,30 @@ class Reader extends BaseAudioHandler {
     _interrupted = false;
     _started = false;
     _allMade = false;
+    _silent = false;
+    _saveAsked = false;
+    _made = null;
+    if (_saving != null) unawaited(_files.invokeMethod('cancel'));
     Gpu.instance?.stop(true); // what it is making isn't needed any more
     return ++_run;
   }
 
-  Future<void> _end(String message) async {
+  Future<void> _end(String message, {bool keep = false}) async {
+    final made = _made;
+    if (_saveAsked || _saving != null) saveStatus.value = null;
     _newRun(busy: false);
+    if (keep) _made = made;
     _show(message);
     _publish();
     await _player.stop();
-    _deleteSpeech();
+    if (!keep) _deleteSpeech();
     if (!_busy) await (await AudioSession.instance).setActive(false);
   }
 
   /// The speech takes up space, and may be private.
   void _deleteSpeech() {
     _last = _last.then((_) async {
-      if (_busy) return; // the new reading does it
+      if (_busy || _made != null) return; // the new reading does it
       try {
         final folder = await _speechFolder();
         if (folder.existsSync()) folder.deleteSync(recursive: true);
@@ -308,7 +373,7 @@ class Reader extends BaseAudioHandler {
 
   @override
   Future<void> pause() async {
-    if (!_busy) return;
+    if (!_busy || _silent) return;
     _paused = true;
     _interrupted = false;
     _show(status.value.message);
@@ -318,7 +383,7 @@ class Reader extends BaseAudioHandler {
 
   @override
   Future<void> play() async {
-    if (!_busy) return;
+    if (!_busy || _silent) return;
     _paused = false;
     _interrupted = false;
     _show(status.value.message);
@@ -330,7 +395,7 @@ class Reader extends BaseAudioHandler {
   Future<void> _interrupt(AudioInterruptionEvent event) async {
     if (!event.begin) {
       if (_interrupted) await play();
-    } else if (_busy && (!_paused || _interrupted)) {
+    } else if (_busy && !_silent && (!_paused || _interrupted)) {
       _paused = true;
       // Otherwise the other app keeps the sound, and speech stays paused.
       _interrupted = event.type != AudioInterruptionType.unknown;
@@ -403,16 +468,47 @@ class Reader extends BaseAudioHandler {
     Gpu.instance?.stop(false);
     try {
       final chunks = chunkText(text);
-      if (chunks.isNotEmpty) {
+      if (_made != null) {
+        _export();
+      } else if (chunks.isNotEmpty) {
         await _load(options, stopped);
         if (stopped()) return;
-        await _speak(chunks, options, run);
-        if (stopped()) return;
+        await _speak(text, chunks, options, run);
       }
-      await _end(chunks.isEmpty ? 'There is nothing to read.' : 'Finished.');
+      await _saving; // before its parts are deleted
+      if (stopped()) return;
+      await _end(
+        chunks.isEmpty ? 'There is nothing to read.' : 'Finished.',
+        keep: chunks.isNotEmpty,
+      );
     } catch (error) {
       await _fail(error, run);
     }
+  }
+
+  /// Writes the complete speech to a file, while it may still be playing.
+  void _export() {
+    final (:text, options: _, :parts) = _made!;
+    final run = _run;
+    _saveAsked = false;
+    saveStatus.value = 'Saving the audio file…';
+    if (_silent) _show('Saving the audio file…');
+    Future<void> write() async {
+      String? message;
+      try {
+        final name = await _files.invokeMethod<String>('save', {
+          'parts': parts,
+          'name': fileName(text),
+        });
+        if (name != null) message = 'Saved in Downloads as "$name".';
+      } on PlatformException catch (error) {
+        message = 'The audio could not be saved: ${error.message}';
+      }
+      _saving = null;
+      if (run == _run) saveStatus.value = message;
+    }
+
+    _saving = write();
   }
 
   /// Loads the voice before it is needed, if it has been downloaded.
@@ -513,7 +609,9 @@ class Reader extends BaseAudioHandler {
     ReadingOptions options,
     String path,
   ) async {
-    if (!options.gpu || !_started || _gpuProblem != null) return null;
+    if (!options.gpu || !(_started || _silent) || _gpuProblem != null) {
+      return null;
+    }
     try {
       final root = await getApplicationSupportDirectory();
       if (!GpuModel.isInstalled(root)) return null;
@@ -523,7 +621,7 @@ class Reader extends BaseAudioHandler {
         _gpuOpening = _openGpu(wanted);
         return null;
       }
-      if (_ahead < _enoughForGpu) return null;
+      if (!_silent && _ahead < _enoughForGpu) return null;
       Future<Clip?> make() => _gpuSpeech!.synthesize(text, options.voice, path);
       if (_gpuTested) return await make();
       final clip = await _tryGpu(make);
@@ -546,6 +644,7 @@ class Reader extends BaseAudioHandler {
   }
 
   Future<void> _speak(
+    String text,
     List<String> chunks,
     ReadingOptions options,
     int run,
@@ -559,10 +658,12 @@ class Reader extends BaseAudioHandler {
     if (folder.existsSync()) folder.deleteSync(recursive: true);
     folder.createSync(recursive: true);
 
+    final parts = <String>[];
     final ready = <AudioSource>[]; // before playback starts
     var made = 0.0, took = 0.0, first = 0.0, gaps = 0, onGpu = 0;
     for (final (i, chunk) in chunks.indexed) {
-      while (!stopped() && _ahead > _stayAhead) {
+      // To save it, all of it has to be made.
+      while (!stopped() && !_saveAsked && _ahead > _stayAhead) {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
       if (stopped()) return;
@@ -577,7 +678,15 @@ class Reader extends BaseAudioHandler {
       characters += chunk.length;
       if (i == 0) first = clip.took;
       _seconds.add(clip.seconds);
+      parts.add(path);
       final last = i == chunks.length - 1;
+      if (last) _made = (text: text, options: options, parts: parts);
+      if (_silent) {
+        final percent = 100 * (i + 1) ~/ chunks.length;
+        _show('Making the audio, $percent%', progress: (i + 1) / chunks.length);
+        if (last) _export();
+        continue;
+      }
       final source = AudioSource.file(path);
       if (!_started) {
         ready.add(source);
@@ -605,6 +714,7 @@ class Reader extends BaseAudioHandler {
         }
       }
       _allMade = last;
+      if (last && _saveAsked) _export();
       _show(
         'Reading. ${i + 1} of ${chunks.length} parts are ready.',
         results:
@@ -620,6 +730,7 @@ class Reader extends BaseAudioHandler {
       );
       _publish();
     }
+    if (_silent) return;
     final finished = _player.playbackEventStream.firstWhere(
       (event) =>
           event.processingState == ProcessingState.completed &&

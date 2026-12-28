@@ -110,6 +110,24 @@ List<String> chunkText(String text) {
   return chunks;
 }
 
+/// A name for a file with [text] as speech: its first words.
+String fileName(String text) {
+  final words = text
+      .trim()
+      .split('\n')
+      .first
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N} \-]', unicode: true), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (words.isEmpty) return 'Hearsay';
+  if (words.length <= 60) return words;
+  final space = words.lastIndexOf(' ', 60);
+  // Without spaces, whole characters.
+  return space > 20
+      ? words.substring(0, space)
+      : String.fromCharCodes(words.runes.take(30));
+}
+
 /// The first web address in shared text, such as "Post title https://...".
 Uri? findLink(String text) {
   final found = _link.firstMatch(text)?[0];

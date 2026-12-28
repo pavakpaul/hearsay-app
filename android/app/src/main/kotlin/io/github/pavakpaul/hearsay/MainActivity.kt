@@ -22,6 +22,9 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // It may go on without the screen, so it can't use this activity.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hearsay/save")
+            .setMethodCallHandler(AudioSaver(applicationContext))
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hearsay/share").apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "take") {

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'gpu.dart';
+import 'help.dart';
 import 'model.dart';
 import 'player.dart';
 import 'reader.dart';
@@ -89,6 +90,7 @@ class _HomePageState extends State<HomePage> {
   );
 
   Reader get _reader => widget.reader;
+  var _canSave = false;
 
   void _choose({KokoroModel? model, int? threads, int? voice, bool? gpu}) {
     setState(() {
@@ -112,6 +114,9 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _reader.text.addListener(_showText);
+    Reader.canSave().then((can) {
+      if (mounted) setState(() => _canSave = can);
+    });
     _showText();
     _share.setMethodCallHandler((_) => _takeShared());
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
@@ -144,14 +149,21 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _open(Uri link) async {
+  Future<void> _open(Uri link, {bool save = false}) async {
     await _reader.stop();
     if (!mounted) return;
     final found = await Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => PageReader(link)));
     if (found == null || !mounted) return;
     _text.text = found;
-    await _read();
+    await (save ? _reader.save(found) : _read());
+  }
+
+  Future<void> _save() async {
+    if (!_reader.status.value.busy && isLink(_text.text)) {
+      return _open(findLink(_text.text)!, save: true);
+    }
+    await _reader.save(_text.text);
   }
 
   Future<void> _read() async {
@@ -169,6 +181,13 @@ class _HomePageState extends State<HomePage> {
     appBar: AppBar(
       title: const Text('Hearsay'),
       actions: [
+        IconButton(
+          icon: const Icon(Icons.help_outline),
+          tooltip: 'Help',
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => HelpPage(canSave: _canSave)),
+          ),
+        ),
         IconButton(
           icon: const Icon(Icons.info_outline),
           tooltip: 'Licenses',
@@ -198,20 +217,22 @@ class _HomePageState extends State<HomePage> {
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: !status.busy
+                  onPressed: status.silent
+                      ? null
+                      : !status.busy
                       ? _read
                       : status.paused
                       ? _reader.play
                       : _reader.pause,
                   icon: Icon(
-                    !status.busy
+                    !status.busy || status.silent
                         ? Icons.volume_up
                         : status.paused
                         ? Icons.play_arrow
                         : Icons.pause,
                   ),
                   label: Text(
-                    !status.busy
+                    !status.busy || status.silent
                         ? 'Read aloud'
                         : status.paused
                         ? 'Resume'
@@ -256,6 +277,22 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
+          if (_canSave)
+            ValueListenableBuilder(
+              valueListenable: _reader.saveStatus,
+              builder: (context, saving, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextButton.icon(
+                    onPressed: status.silent ? null : _save,
+                    icon: const Icon(Icons.download),
+                    label: const Text('Save audio'),
+                  ),
+                  if (saving != null) Text(saving),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            ),
           Text(status.message),
           if (status.progress != null)
             LinearProgressIndicator(value: status.progress),

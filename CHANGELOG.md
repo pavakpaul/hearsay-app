@@ -2,6 +2,11 @@
 
 What changed for people who use the app. GitHub puts the part for each version in its release notes.
 
+## 0.2.0
+
+- **Save audio** makes an audio file of a text or page, in the Downloads folder. It needs Android 10 or later.
+- A help page shows how to share web pages with Hearsay.
+
 ## 0.1.0
 
 The first public version.
