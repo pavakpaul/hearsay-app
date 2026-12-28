@@ -6,6 +6,8 @@ What changed for people who use the app. GitHub puts the part for each version i
 
 - **Save audio** makes an audio file of a text or page, in the Downloads folder. It needs Android 10 or later.
 - A help page shows how to share web pages with Hearsay.
+- Fixed: the app could close while reading text with many numbers or foreign letters.
+- Fixed: the keyboard came back after opening a link.
 
 ## 0.1.0
 

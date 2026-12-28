@@ -46,8 +46,9 @@ class SiteName extends StatelessWidget {
 /// Opens a page as a browser would, and returns its main text once it's there.
 /// The page stays visible, so that you can log in or close a notice.
 class PageReader extends StatefulWidget {
-  const PageReader(this.link, {super.key});
+  const PageReader(this.link, {this.save = false, super.key});
   final Uri link;
+  final bool save; // as a file, instead of reading it aloud
 
   @override
   State<PageReader> createState() => _PageReaderState();
@@ -67,6 +68,7 @@ class _PageReaderState extends State<PageReader> {
   var _unsure = false; // there is text, but it may not be the right one
   late var _host = pageFor(widget.link).host;
   var _status = 'Opening the page…';
+  late final _button = widget.save ? 'Save this page' : 'Read this page';
 
   @override
   void initState() {
@@ -133,7 +135,9 @@ class _PageReaderState extends State<PageReader> {
       if (++_attempts > seconds) {
         timer.cancel();
         _show(
-          _unsure ? 'If this is the right page, tap Read this page.' : 'No text found yet. Log in or open it, then tap Read this page.',
+          _unsure
+              ? 'If this is the right page, tap $_button.'
+              : 'No text found yet. Log in or open it, then tap $_button.',
         );
       } else {
         _extract();
@@ -199,8 +203,8 @@ class _PageReaderState extends State<PageReader> {
         _asked = true;
         _extract();
       },
-      icon: const Icon(Icons.volume_up),
-      label: const Text('Read this page'),
+      icon: Icon(widget.save ? Icons.download : Icons.volume_up),
+      label: Text(_button),
     ),
   );
 }

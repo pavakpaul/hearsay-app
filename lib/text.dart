@@ -3,6 +3,7 @@ library;
 
 import 'dart:math';
 
+/// In characters of plain English, see [_costs].
 const maxChunk = 300;
 
 final _abbreviation = RegExp(
@@ -34,14 +35,75 @@ List<String> _sentences(String paragraph) {
   return out.where((s) => s.isNotEmpty).toList();
 }
 
+/// How long each character of [text] is when spoken, next to an English letter.
+///
+/// The voice says "7" as "seven", and foreign letters by their names. Kokoro
+/// takes 510 sounds at once, and sherpa-onnx can close the whole app at more.
+Iterable<int> _costs(String text) sync* {
+  var letters = 0; // so far in this word
+  var spelled = false; // letter by letter, such as "www" and "HTML"
+  for (var i = 0; i < text.length; i++) {
+    final c = text.codeUnitAt(i);
+    if (!_isLetter(c)) {
+      letters = 0;
+    } else if (letters++ == 0) {
+      spelled = !_hasVowel(text, i);
+    }
+    yield switch (c) {
+      _ when letters > 25 || letters > 0 && spelled => 9,
+      >= 0x61 && <= 0x7A => 1,
+      >= 0x41 && <= 0x5A => 2, // may be an abbreviation
+      >= 0x30 && <= 0x39 => 8,
+      // Space and the usual marks: ! " ' ( ) , - . : ; ? [ ]
+      0x20 || 0x21 || 0x22 || >= 0x27 && <= 0x29 || >= 0x2C && <= 0x2E => 1,
+      0x3A || 0x3B || 0x3F || 0x5B || 0x5D => 1,
+      < 0x80 => 6, // such as % and @
+      >= 0xC0 && < 0x100 => 2, // the usual letters with accents
+      >= 0x100 && < 0x250 => 8, // the others
+      >= 0x2010 && <= 0x2027 => 1, // dashes and quotes
+      // The voice knows Chinese, and sherpa-onnx cuts it well.
+      >= 0x3000 && <= 0x303F || >= 0x3400 && <= 0x9FFF => 1,
+      0xFF01 || 0xFF08 || 0xFF09 || 0xFF0C || 0xFF1A || 0xFF1B || 0xFF1F => 1,
+      _ => 20,
+    };
+  }
+}
+
+bool _isLetter(int c) => c >= 0x41 && c <= 0x5A || c >= 0x61 && c <= 0x7A;
+
+/// Whether the word at [start] can be spoken as a word.
+bool _hasVowel(String text, int start) {
+  for (var i = start; i < min(text.length, start + 25); i++) {
+    final c = text.codeUnitAt(i);
+    if (c >= 0xC0 && c < 0x250) return true;
+    if (!_isLetter(c)) return false;
+    if ('aeiouyAEIOUY'.contains(text[i])) return true;
+  }
+  return false;
+}
+
+int _cost(String text) => _costs(text).fold(0, (sum, cost) => sum + cost);
+
+/// How many characters of [text] fit in one chunk.
+int _fitting(String text) {
+  var count = 0;
+  var sum = 0;
+  for (final cost in _costs(text)) {
+    sum += cost;
+    if (sum > maxChunk) break;
+    count++;
+  }
+  return count;
+}
+
 /// Breaks an overlong sentence at the last clause mark, else space, that fits.
 Iterable<String> _splitLong(String sentence) sync* {
   var rest = sentence;
-  while (rest.length > maxChunk) {
-    final head = rest.substring(0, maxChunk);
+  for (int fit; (fit = _fitting(rest)) < rest.length;) {
+    final head = rest.substring(0, fit);
     final clause = head.lastIndexOf(RegExp(r'[,;:—，；：、]')) + 1;
     final space = head.lastIndexOf(' ');
-    var cut = clause > maxChunk ~/ 3 ? clause : (space > 0 ? space : maxChunk);
+    var cut = clause > fit ~/ 3 ? clause : (space > 0 ? space : fit);
     // Keep surrogate pairs whole.
     if (cut > 1 && (rest.codeUnitAt(cut - 1) & 0xFC00) == 0xD800) cut--;
     yield rest.substring(0, cut).trim();
@@ -98,7 +160,7 @@ List<String> chunkText(String text) {
       final joins =
           !startsParagraph &&
           chunks.length > 1 &&
-          chunks.last.length + piece.length < _joined(chunks.length);
+          _cost(chunks.last) + _cost(piece) < _joined(chunks.length);
       if (joins) {
         chunks.last = '${chunks.last} $piece';
       } else {

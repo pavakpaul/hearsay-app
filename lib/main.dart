@@ -152,14 +152,19 @@ class _HomePageState extends State<HomePage> {
   Future<void> _open(Uri link, {bool save = false}) async {
     await _reader.stop();
     if (!mounted) return;
-    final found = await Navigator.of(context)
-        .push<String>(MaterialPageRoute(builder: (_) => PageReader(link)));
+    final found = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => PageReader(link, save: save)),
+    );
     if (found == null || !mounted) return;
     _text.text = found;
     await (save ? _reader.save(found) : _read());
   }
 
+  /// It would come back over the progress when a page closes.
+  void _hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
+
   Future<void> _save() async {
+    _hideKeyboard();
     if (!_reader.status.value.busy && isLink(_text.text)) {
       return _open(findLink(_text.text)!, save: true);
     }
@@ -167,6 +172,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _read() async {
+    _hideKeyboard();
     if (isLink(_text.text)) return _open(findLink(_text.text)!);
     await _reader.read(_text.text);
   }

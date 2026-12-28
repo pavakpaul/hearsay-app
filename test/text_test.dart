@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearsay/pace.dart';
 import 'package:hearsay/text.dart';
@@ -183,5 +185,32 @@ void main() {
     expect(fileName('😀 !!'), 'Hearsay');
     expect(fileName('word ' * 50).length, lessThanOrEqualTo(60));
     expect(fileName('字' * 200), '字' * 30);
+  });
+
+  test('cuts text that takes long to say into smaller parts', () {
+    // Counted with eSpeak NG: at most about 13 sounds for a digit and 27 for a
+    // foreign letter. 510 sounds or more in a part can close the app.
+    for (final (text, most) in [
+      ('1234567890' * 50, 510 ~/ 13),
+      ('77 ' * 200, 510 ~/ 9),
+      ('ይህጎራ' * 60, 510 ~/ 27),
+      ('هذا النطاق مخصص ' * 30, 510 ~/ 12),
+      ('w' * 500, 510 ~/ 9),
+      ('www ' * 200, 510 ~/ 7),
+    ]) {
+      final chunks = chunkText('$text.');
+      expect(chunks.map((c) => c.length).reduce(max), lessThanOrEqualTo(most));
+      expect(
+        chunks.join().replaceAll(RegExp('[ .]'), ''),
+        text.replaceAll(' ', ''),
+      );
+    }
+    // Chinese and English stay in long parts.
+    expect(chunkText('${'这是一个很长的句子' * 30}。').first.length, greaterThan(200));
+    expect(
+      chunkText('One. Two. Three. ${'some words and ' * 40}')
+          .any((c) => c.length > 250),
+      isTrue,
+    );
   });
 }
