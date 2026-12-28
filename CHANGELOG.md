@@ -1,0 +1,15 @@
+# Changelog
+
+What changed for people who use the app. GitHub puts the part for each version in its release notes.
+
+## 0.1.0
+
+The first public version.
+
+- Share a Reddit post, a comment or another link, and Hearsay reads its main text aloud.
+- Select text in an app and choose **Read with Hearsay**, or paste text or a link.
+- Speech is made on your phone with Kokoro, with a full or a compact voice model.
+- Reading goes on with the screen off or in another app.
+- Pause, skip, go back 5 seconds and stop, also on the lock screen and with headset buttons.
+- Change the speed from 0.5× to 2×, also while reading.
+- **Save battery** makes speech on the GPU.

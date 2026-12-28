@@ -13,6 +13,10 @@ jobs:
       - name: Check that the tag matches the version
         run: |
           grep -qE "^version: ${GITHUB_REF_NAME#v}\+[0-9]+$" pubspec.yaml
+      - name: Take this version's changes from the changelog
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '/^## /{found = $2 == version; next} found' CHANGELOG.md > changes.md
+          grep -q '[^[:space:]]' changes.md || { echo "::error::CHANGELOG.md has nothing for this version."; exit 1; }
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -26,7 +30,7 @@ jobs:
       - run: |
           mkdir release
           cp build/app/outputs/flutter-apk/app-release.apk release/app.apk
-          cp .github/release-notes.md release/
+          { echo "## Changes"; cat changes.md; echo; echo "## About Hearsay"; echo; cat .github/release-notes.md; } > release/release-notes.md
       - uses: actions/upload-artifact@v7
         with:
           name: release
