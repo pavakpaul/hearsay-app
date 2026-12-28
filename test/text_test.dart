@@ -135,4 +135,14 @@ void main() {
       'https://www.reddit.com/r/a/comments/b/?x=1',
     );
   });
+
+  test('reads a shared quote and not its whole page', () {
+    const link = 'https://a.com/b#:~:text=The%20planet,the%20Sun';
+    expect(
+      sharedQuote('"The planet nearest the Sun"\n $link'),
+      '"The planet nearest the Sun"',
+    );
+    expect(sharedQuote(link), isNull);
+    expect(sharedQuote('A title https://a.com/b'), isNull);
+  });
 }

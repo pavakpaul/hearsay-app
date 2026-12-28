@@ -391,7 +391,10 @@ class Reader extends BaseAudioHandler {
   Future<void> _fail(Object error, int run) async {
     if (run != _run || !_busy) return;
     await _end(switch (error) {
-      SocketException() || TimeoutException() || ClientException() => 'The download stopped. Check the internet connection, and try again to go on with it.',
+      SocketException() ||
+      TlsException() ||
+      TimeoutException() ||
+      ClientException() => 'The download stopped. Check the internet connection, and try again to go on with it.',
       FileSystemException() =>
         'That could not be saved. Is there enough space on the phone? ($error)',
       _ => 'That did not work: $error',

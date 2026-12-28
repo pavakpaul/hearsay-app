@@ -151,11 +151,13 @@ class _PageReaderState extends State<PageReader> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(_host)),
-    body: Column(
-      children: [
-        Padding(padding: const EdgeInsets.all(8), child: Text(_status)),
-        Expanded(child: WebViewWidget(controller: _page)),
-      ],
+    body: SafeArea(
+      child: Column(
+        children: [
+          Padding(padding: const EdgeInsets.all(8), child: Text(_status)),
+          Expanded(child: WebViewWidget(controller: _page)),
+        ],
+      ),
     ),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: () {

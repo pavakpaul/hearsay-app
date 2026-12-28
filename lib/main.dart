@@ -133,12 +133,13 @@ class _HomePageState extends State<HomePage> {
     }
     if (shared == null || shared.trim().isEmpty || !mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    final link = findLink(shared);
+    final quote = sharedQuote(shared);
+    final link = quote == null ? findLink(shared) : null;
     // A longer text that only mentions a link is meant to be read itself.
     if (link != null && shared.length < link.toString().length + 400) {
       await _open(link);
     } else {
-      _text.text = shared;
+      _text.text = quote ?? shared;
       await _read();
     }
   }

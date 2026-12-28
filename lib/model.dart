@@ -43,6 +43,13 @@ enum KokoroModel {
     if (isInstalled(root)) return;
     final work = Directory(p.join(root.path, '$folder.partial'));
     if (work.existsSync()) work.deleteSync(recursive: true);
+    // What is left of a download of another model only takes up space.
+    for (final other in values.where((model) => model != this)) {
+      for (final end in const ['.tar.bz2', '.tar.bz2.partial']) {
+        final file = File(p.join(root.path, '${other.folder}$end'));
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
     work.createSync(recursive: true);
     try {
       final archive = File(p.join(root.path, '$folder.tar.bz2'));

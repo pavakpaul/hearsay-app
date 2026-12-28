@@ -132,6 +132,14 @@ String _after(String found) {
   return found.substring(link.length);
 }
 
+/// The words that someone selected in a browser and shared, without the link
+/// that points to them. Null if [text] is something else.
+String? sharedQuote(String text) {
+  if (!text.contains('#:~:text=')) return null;
+  final quote = text.replaceFirst(_link, '').trim();
+  return _speakable.hasMatch(quote) ? quote : null;
+}
+
 /// Whether there is nothing but a link in [text].
 bool isLink(String text) =>
     _link.matchAsPrefix(text.trim())?.end == text.trim().length &&
