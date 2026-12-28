@@ -9,7 +9,7 @@
     copy.querySelectorAll(block).forEach((e) => { e.before(' '); e.after(' '); });
     return copy.textContent.replace(/\s+/g, ' ').trim();
   };
-  const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar';
+  const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar, .vector-menu';
   const blocks = (root) => {
     const inside = (e, selector) => {
       const found = e.closest(selector);
@@ -58,15 +58,19 @@
   }
 
   const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + p.textContent.length, 0);
-  const root = [...document.querySelectorAll('article, main, [role="main"]')]
-    .reduce((best, e) => (size(e) > size(best) ? e : best), document.createElement('div'));
-  const found = size(root) > 0;
-  const whole = found ? root : document.body;
+  const roots = [...document.querySelectorAll('article, main, [role="main"]')];
+  const root = roots.reduce((best, e) => (size(e) > size(best) ? e : best), document.createElement('div'));
+  // Several articles next to each other are a list, such as a front page.
+  const list = roots.some((e) => !e.contains(root) && !root.contains(e) && size(e) > size(root) / 2);
+  const found = size(root) > 0 && !list;
+  const whole = found ? root : document.body || document.documentElement;
   let parts = blocks(whole);
-  // Some pages have their text outside of paragraphs.
+  // Some pages have their text outside of paragraphs. Without an article, that
+  // also gives the menus, so then only if there is nothing better.
   const length = parts.reduce((sum, part) => sum + part.length, 0);
-  if (length < whole.innerText.length / 4) parts = [whole.innerText];
+  const all = whole.innerText || '';
+  if (length < (found ? all.length / 4 : 200)) parts = [all];
   const title = document.querySelector('h1');
-  if (title && !parts.some((part) => part.includes(clean(title)))) parts.unshift(clean(title));
+  if (title && !parts.some((part) => part.split('\n').some((line) => line.trim() === clean(title)))) parts.unshift(clean(title));
   return result(found && size(root) > 500, parts);
 })();

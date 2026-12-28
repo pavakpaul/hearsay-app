@@ -31,6 +31,8 @@ Stream<LicenseEntry> _licenses() async* {
     'onnxruntime': 'ONNX Runtime',
     'onnxruntime-parts': 'ONNX Runtime (parts by others)',
     'dawn': 'Dawn',
+    'dawn-parts': 'Dawn (parts by others)',
+    'sherpa-onnx-parts': 'sherpa-onnx (parts by others)',
   };
   for (final MapEntry(key: file, value: name) in files.entries) {
     final text = await rootBundle.loadString('assets/licenses/$file.txt');

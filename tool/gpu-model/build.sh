@@ -6,7 +6,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$1
 mkdir -p "$work"
 get() { # <address> <file> <sha256>
-  [ -f "$work/$2" ] || curl -fL --retry 3 -o "$work/$2" "$1"
+  [ -f "$work/$2" ] || {
+    curl -fL --retry 3 -o "$work/$2.partial" "$1"
+    mv "$work/$2.partial" "$work/$2"
+  }
   echo "$3  $work/$2" | sha256sum -c
 }
 get https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_fp16.onnx \

@@ -7,8 +7,10 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1" && cd "$1"
 [ -d onnxruntime ] || {
-  git clone --depth 1 --branch v1.32.0 https://github.com/microsoft/onnxruntime
-  git -C onnxruntime apply "$here/webgpu-in-flight.patch"
+  rm -rf onnxruntime.partial
+  git clone --depth 1 --branch v1.32.0 https://github.com/microsoft/onnxruntime onnxruntime.partial
+  git -C onnxruntime.partial apply "$here/webgpu-in-flight.patch"
+  mv onnxruntime.partial onnxruntime
 }
 build() {
   (cd onnxruntime && python3 tools/ci_build/build.py --build_dir ../out --config Release \

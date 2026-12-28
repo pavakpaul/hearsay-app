@@ -42,11 +42,11 @@ flutter test
 
 1. Raise both numbers of `version` in `pubspec.yaml`, such as `0.2.0+2`. Android needs the second one to go up.
 2. Describe the changes in `CHANGELOG.md`, under a heading with the first number. They go in the release notes.
-3. Commit that, then push a tag with the first number, such as `v0.2.0`.
+3. Commit and push that to `main`. Then push a tag with the first number, such as `v0.2.0`.
 
 GitHub then tests, builds, signs and publishes the app. The signing key is in the repository's secrets, as `SIGNING_KEY` (the `.p12` file in base64) and `SIGNING_PASSWORD`. Don't lose it: Android only installs an update that has the same key.
 
-The tags `gpu-model-*` and `gpu-runtime-*` publish what the GPU needs. See `tool/gpu-model` and `tool/onnxruntime`.
+The tags `gpu-model-*` and `gpu-runtime-*` publish what the GPU needs. See `tool/gpu-model` for the model. For the library, push a tag such as `gpu-runtime-2`, then put its name and the checksum from the log in `tool/onnxruntime/fetch.sh`.
 
 | Path | Purpose |
 | --- | --- |

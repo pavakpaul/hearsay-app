@@ -12,5 +12,8 @@ that go wrong in half precision kept in full precision. It starts from
 - `meta.py`: adds what sherpa-onnx wants to know about the model.
 - `phase.py`: stops quiet moments from dividing 0 by 0.
 
-To publish a new one, change the address and checksum in `lib/model.dart`, and
-push a tag such as `gpu-model-2`. GitHub then makes and publishes the file.
+To publish a new one, run `build.sh` first. The result is the same on every
+computer. Put its SHA-256 checksum and the new address in `lib/model.dart`, and
+change the file name there too, so that phones don't keep the old one. Then push
+that, and a tag such as `gpu-model-2`. GitHub makes the file again, checks it
+against `lib/model.dart`, and publishes it.

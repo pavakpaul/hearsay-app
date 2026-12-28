@@ -49,3 +49,8 @@ app.*.map.json
 
 # From tool/onnxruntime/fetch.sh
 /android/app/src/main/jniLibs/
+
+# Signing keys
+*.p12
+*.jks
+*.keystore

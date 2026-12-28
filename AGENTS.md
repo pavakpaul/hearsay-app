@@ -23,11 +23,13 @@ Add changes that people will notice to `CHANGELOG.md`, under the next version.
 - **The GPU model is not a plain fp16 export.** Some steps overflow or give wrong sound on the GPU. See `tool/gpu-model`.
 - **The CPU speaks first.** The GPU is slower, so it only takes over once enough speech is ready (`_enoughForGpu` in `lib/player.dart`). At high playback speeds the CPU does most of the work.
 - **Parts of the text are made ahead, up to a limit,** so that a long page doesn't heat the phone. `lib/pace.dart` decides when speech can start without a pause later.
+- **Interruptions are handled in `lib/player.dart`,** not by `just_audio`. During a call the app tells Android that it still plays, because Android may refuse to let it start again from the background. A real pause gives up the foreground service and the wake lock.
 - **The app needs its foreground service** to go on with the screen off, and `SelectionActivity` has to stay invisible, so that people stay in the app they were in.
 
 ## Testing on a phone
 
 - An app signed on your computer can't update one from GitHub, or the other way round. Uninstalling also removes the downloaded models.
+- Xiaomi's Android lets media apps play at the same time and doesn't tell them. To test an interruption, use sound of another kind, such as a call.
 - Some phones only brighten a dimmed screen on the first tap. A tap from `adb` that seems to be ignored may be that.
 
 ## Releases

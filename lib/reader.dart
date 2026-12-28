@@ -27,6 +27,8 @@ class _PageReaderState extends State<PageReader> {
   var _asked = false; // by hand, so that any text will do
   var _failed = false;
   var _done = false;
+  var _extracting = false;
+  var _unsure = false; // there is text, but it may not be the right one
   late var _host = pageFor(widget.link).host;
   var _status = 'Opening the page…';
 
@@ -86,14 +88,17 @@ class _PageReaderState extends State<PageReader> {
 
   /// Looks for the text every second, for a number of [seconds].
   void _watch(int seconds, [String status = 'Looking for the text…']) {
-    if (_done) return;
+    if (_done || !mounted) return;
     _timer?.cancel();
+    _unsure = false;
     _attempts = 0;
     _show(status);
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (++_attempts > seconds) {
         timer.cancel();
-        _show('No text found yet. Log in or open it, then tap Read this page.');
+        _show(
+          _unsure ? 'If this is the right page, tap Read this page.' : 'No text found yet. Log in or open it, then tap Read this page.',
+        );
       } else {
         _extract();
       }
@@ -101,6 +106,8 @@ class _PageReaderState extends State<PageReader> {
   }
 
   Future<void> _extract() async {
+    if (_extracting) return; // a long page takes a while
+    _extracting = true;
     try {
       final script = await _script;
       if (!mounted) return;
@@ -117,11 +124,17 @@ class _PageReaderState extends State<PageReader> {
       // The page was changing; the next attempt may work.
     } on FormatException {
       // There is no page yet.
+    } finally {
+      _extracting = false;
     }
   }
 
   void _receive(bool sure, String text) {
-    if (!mounted || _done || !(sure || _asked)) return;
+    if (!mounted || _done) return;
+    if (!sure && !_asked) {
+      _unsure = text.length > 200;
+      return;
+    }
     if (text.trim().isEmpty) {
       if (_asked) _show('There is no text on this page.');
       return;

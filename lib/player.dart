@@ -183,7 +183,11 @@ class Reader extends BaseAudioHandler {
         'gpu': options.gpu,
         'speed': speed.value,
       });
-      await (await _settings()).writeAsString(settings, flush: true);
+      final file = await _settings();
+      // Renamed, so that it is never half written.
+      File('${file.path}.new')
+        ..writeAsStringSync(settings, flush: true)
+        ..renameSync(file.path);
     } on FileSystemException {
       // Then the choice only lasts until the app restarts.
     }
@@ -284,6 +288,7 @@ class Reader extends BaseAudioHandler {
     _publish();
     await _player.stop();
     _deleteSpeech();
+    if (!_busy) await (await AudioSession.instance).setActive(false);
   }
 
   /// The speech takes up space, and may be private.
@@ -454,8 +459,8 @@ class Reader extends BaseAudioHandler {
 
   Future<void> _load(ReadingOptions options, bool Function() stopped) async {
     final model = options.model;
-    final root = await getApplicationSupportDirectory();
     final ended = _ended.future;
+    final root = await getApplicationSupportDirectory();
     // A new reading may be waiting for the unpacking to end.
     await model.install(root, ended, (done) {
       if (!_busy) return;
