@@ -50,10 +50,13 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
-        <!-- Keeps reading in the background, with controls on the lock screen. -->
+        <!-- Keeps reading in the background, with controls on the lock screen.
+             Neither part is exported: audio_service doesn't check who connects,
+             so any app could control the reading. Android's own controls and
+             headset buttons don't need it. -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback"
             tools:ignore="Instantiatable">
             <intent-filter>
@@ -62,7 +65,7 @@
         </service>
         <receiver
             android:name="com.ryanheise.audioservice.MediaButtonReceiver"
-            android:exported="true"
+            android:exported="false"
             tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>

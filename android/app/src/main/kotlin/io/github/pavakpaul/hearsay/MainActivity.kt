@@ -1,6 +1,7 @@
 package io.github.pavakpaul.hearsay
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,6 +16,7 @@ class MainActivity : AudioServiceActivity() {
         // Android repeats the last intent when it reopens the app from the recent apps.
         val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !old) waiting = textFrom(intent)
+        clean(intent)
         super.onCreate(savedInstanceState)
     }
 
@@ -35,9 +37,18 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        val text = textFrom(intent)
+        clean(intent)
         super.onNewIntent(intent)
-        waiting = textFrom(intent) ?: return
+        waiting = text ?: return
         channel?.invokeMethod("arrived", null) // The app then takes it.
+    }
+
+    /** Flutter takes settings from the intent, with which another app could crash this one. */
+    private fun clean(intent: Intent) {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) return // `flutter run` uses them
+        intent.replaceExtras(Bundle())
+        intent.data = null
     }
 
     private fun textFrom(intent: Intent): String? =

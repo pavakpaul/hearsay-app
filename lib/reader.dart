@@ -7,6 +7,42 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'text.dart';
 
+const _maxText = 500000;
+
+/// The text that assets/extract.js found, or null if there is no page yet.
+/// The script runs inside the page, which can change what it returns. So its
+/// limits don't count, and the length has to be checked here.
+({bool sure, String text})? pageText(Object? found) {
+  // Android gives the text as JSON once more, which makes it longer.
+  for (var i = 0; i < 2 && found is String; i++) {
+    if (found.length > 8 * _maxText) throw const PageTooLong();
+    found = jsonDecode(found);
+  }
+  if (found case {'sure': bool sure, 'text': String text}) {
+    if (text.length > _maxText) text = text.substring(0, _maxText);
+    return (sure: sure, text: text);
+  }
+  return null;
+}
+
+class PageTooLong implements Exception {
+  const PageTooLong();
+}
+
+/// The site that a page is from. A page can choose the start of a long name,
+/// so the end is what has to stay visible.
+class SiteName extends StatelessWidget {
+  const SiteName(this.host, {super.key});
+  final String host;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    reverse: true,
+    child: Text(host),
+  );
+}
+
 /// Opens a page as a browser would, and returns its main text once it's there.
 /// The page stays visible, so that you can log in or close a notice.
 class PageReader extends StatefulWidget {
@@ -112,16 +148,15 @@ class _PageReaderState extends State<PageReader> {
       final script = await _script;
       if (!mounted) return;
       // A message channel would also be open to the advertisements in a page.
-      Object? found = await _page
+      final found = await _page
           .runJavaScriptReturningResult(script)
           .timeout(const Duration(seconds: 10));
-      // Android gives the text as JSON once more.
-      for (var i = 0; i < 2 && found is String; i++) {
-        found = jsonDecode(found);
-      }
-      if (found case {'sure': bool sure, 'text': String text}) {
+      if (pageText(found) case (:final sure, :final text)) {
         _receive(sure, text);
       }
+    } on PageTooLong {
+      _timer?.cancel();
+      _show('This page is too long to read.');
     } on PlatformException {
       // The page was changing; the next attempt may work.
     } on FormatException {
@@ -150,7 +185,7 @@ class _PageReaderState extends State<PageReader> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_host)),
+    appBar: AppBar(title: SiteName(_host)),
     body: SafeArea(
       child: Column(
         children: [

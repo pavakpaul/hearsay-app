@@ -128,6 +128,37 @@ void main() {
     ]);
   });
 
+  test('is quick with text that is made to be slow', () {
+    const many = 200000;
+    final texts = [
+      'a${'.' * many}b',
+      'a.${')' * many}b',
+      'a. ' * many,
+      'https://a.com/${')' * many}',
+      'https://a.com/${'.' * many}',
+      'https://a.com/${'(' * many}${')' * many}',
+    ];
+    for (final text in texts) {
+      final watch = Stopwatch()..start();
+      chunkText(text);
+      findLink(text);
+      isLink(text);
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 3)),
+        reason: text.substring(0, 20),
+      );
+    }
+  });
+
+  test('keeps several marks with their sentence', () {
+    expect(chunkText('Really?!... Yes. "No..." he said.'), [
+      'Really?!...',
+      'Yes. "No..." he said.',
+    ]);
+    expect(chunkText('Wait...what? Well.'), ['Wait...what?', 'Well.']);
+  });
+
   test('opens the secure and present version of a page', () {
     expect(
       pageFor(Uri.parse('http://old.reddit.com/r/a/comments/b/?x=1'))

@@ -9,6 +9,8 @@ mkdir -p "$1" && cd "$1"
 [ -d onnxruntime ] || {
   rm -rf onnxruntime.partial
   git clone --depth 1 --branch v1.32.0 https://github.com/microsoft/onnxruntime onnxruntime.partial
+  # A tag can be moved, but this can't.
+  test "$(git -C onnxruntime.partial rev-parse HEAD)" = fab30a46491a40f5e4c968b80e8a59acbbb91b53
   git -C onnxruntime.partial apply "$here/webgpu-in-flight.patch"
   mv onnxruntime.partial onnxruntime
 }

@@ -33,8 +33,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
+          path: files # not where commands run, as it could have a .git folder
       - run: |
-          gh release create "$GITHUB_REF_NAME" libonnxruntime_webgpu.so --verify-tag --latest=false --title "GPU runtime ${GITHUB_REF_NAME#gpu-runtime-}" --notes "Not the app. This file is for building Hearsay, and \`tool/onnxruntime/fetch.sh\` puts it in place.
+          gh release create "$GITHUB_REF_NAME" files/libonnxruntime_webgpu.so --verify-tag --latest=false --title "GPU runtime ${GITHUB_REF_NAME#gpu-runtime-}" --notes "Not the app. This file is for building Hearsay, and \`tool/onnxruntime/fetch.sh\` puts it in place.
 
           It is [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) (BSD-3-Clause) for arm64 Android, built by \`tool/onnxruntime/build.sh\` with the patches next to it."
         env:

@@ -252,13 +252,9 @@ class Reader extends BaseAudioHandler {
     this.text.value = text;
     final run = _newRun(busy: true);
     _seconds.clear();
-    final title = text.trim().split('\n').first;
+    // Not the text itself, which may be private: this is on the lock screen.
     mediaItem.add(
-      MediaItem(
-        id: 'reading',
-        title: title.length > 100 ? '${title.substring(0, 100)}…' : title,
-        artist: 'Hearsay',
-      ),
+      const MediaItem(id: 'reading', title: 'Reading aloud', artist: 'Hearsay'),
     );
     _show('Starting…', results: '');
     _publish();

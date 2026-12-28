@@ -9,7 +9,11 @@ final _abbreviation = RegExp(
   r'''(?:^|[\s("'“])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|inc|ltd|co|dept|gov|gen|sen|rep|[a-z])\.$''',
   caseSensitive: false,
 );
-final _sentenceEnd = RegExp(r'''[.!?…]+["'”’)\]]*(?=\s)|[。！？]+[”’」』）]*''');
+// Only looks from the first of several marks. Trying again from each of them
+// would freeze the app on a very long row of dots.
+final _sentenceEnd = RegExp(
+  r'''(?<![.!?…])[.!?…]+["'”’)\]]*(?=\s)|[。！？]+[”’」』）]*''',
+);
 // Not every language has spaces around links, so its letters end one too.
 final _link = RegExp(
   r'https?://[^\s<>"“”«»—…，。、；：！？（）「」『』【】《》\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]+',
@@ -21,10 +25,9 @@ List<String> _sentences(String paragraph) {
   final out = <String>[];
   var start = 0;
   for (final match in _sentenceEnd.allMatches(paragraph)) {
-    final sentence = paragraph.substring(start, match.end).trim();
-    final tail = sentence.substring(max(0, sentence.length - 12));
+    final tail = paragraph.substring(max(start, match.end - 12), match.end);
     if (_abbreviation.hasMatch(tail)) continue;
-    out.add(sentence);
+    out.add(paragraph.substring(start, match.end).trim());
     start = match.end;
   }
   out.add(paragraph.substring(start).trim());
@@ -118,18 +121,24 @@ Uri? findLink(String text) {
 
 /// The marks at the end of [found] that belong to the text around the link.
 String _after(String found) {
-  var link = found;
+  // Counted once, as a page can have a link with very many marks.
+  final extra = {
+    for (final (open, close) in const [('(', ')'), ('[', ']')])
+      close: close.allMatches(found).length - open.allMatches(found).length,
+  };
+  var end = found.length;
   // Marks after the link aren't part of it, but in "/Mercury_(planet)" they are.
-  while (true) {
-    final end = link[link.length - 1];
-    final open = const {')': '(', ']': '['}[end];
-    final extra = open == null
-        ? '.,;:!?\'”’'.contains(end)
-        : end.allMatches(link).length > open.allMatches(link).length;
-    if (!extra) break;
-    link = link.substring(0, link.length - 1);
+  while (end > 0) {
+    final mark = found[end - 1];
+    if (extra[mark] case final count?) {
+      if (count <= 0) break;
+      extra[mark] = count - 1;
+    } else if (!'.,;:!?\'”’'.contains(mark)) {
+      break;
+    }
+    end--;
   }
-  return found.substring(link.length);
+  return found.substring(end);
 }
 
 /// The words that someone selected in a browser and shared, without the link

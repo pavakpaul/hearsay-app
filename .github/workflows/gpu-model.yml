@@ -33,8 +33,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
+          path: files # not where commands run, as it could have a .git folder
       - run: |
-          gh release create "$GITHUB_REF_NAME" model.gpu.onnx --verify-tag --latest=false --title "GPU model ${GITHUB_REF_NAME#gpu-model-}" --notes "Not the app. Hearsay downloads this file when you turn on **Save battery**.
+          gh release create "$GITHUB_REF_NAME" files/model.gpu.onnx --verify-tag --latest=false --title "GPU model ${GITHUB_REF_NAME#gpu-model-}" --notes "Not the app. Hearsay downloads this file when you turn on **Save battery**.
 
           It is [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), converted by \`tool/gpu-model\`."
         env:

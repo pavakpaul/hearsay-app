@@ -36,4 +36,4 @@ Add changes that people will notice to `CHANGELOG.md`, under the next version.
 
 - A tag publishes to everyone, so only push one when the owner asks. The version in `pubspec.yaml` and the heading in `CHANGELOG.md` have to match it.
 - Push each tag on its own, after `main`. Tags pushed together with new workflows didn't start them.
-- Never put the signing key or its password in the repository, a log or a chat. They are only in the repository's secrets and with the owner.
+- Never put the signing key or its password in the repository, a log or a chat. They are only in the secrets of the repository's `release` environment and with the owner.
