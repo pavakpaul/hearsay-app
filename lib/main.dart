@@ -150,7 +150,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _screen(BuildContext context, ReadingStatus status) => Scaffold(
     appBar: AppBar(
-      title: const Text('Hearsay test'),
+      title: const Text('Hearsay'),
       actions: [
         IconButton(
           icon: const Icon(Icons.info_outline),

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The logo of the browser extension. -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6.19" android:strokeLineCap="round"
+        android:pathData="M34.88,46.97V61.03"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6.19" android:strokeLineCap="round"
+        android:pathData="M47.25,37.97V70.03"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6.19" android:strokeLineCap="round"
+        android:pathData="M60.75,31.22V76.78"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6.19" android:strokeLineCap="round"
+        android:pathData="M73.12,44.72V63.28"/>
+</vector>
