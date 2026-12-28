@@ -9,7 +9,7 @@
     copy.querySelectorAll(block).forEach((e) => { e.before(' '); e.after(' '); });
     return copy.textContent.replace(/\s+/g, ' ').trim();
   };
-  const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar, .vector-menu';
+  const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar, .vector-menu, .minerva__tab-container';
   const blocks = (root) => {
     const inside = (e, selector) => {
       const found = e.closest(selector);

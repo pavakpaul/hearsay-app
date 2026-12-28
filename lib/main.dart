@@ -52,6 +52,21 @@ class HearsayApp extends StatelessWidget {
       colorSchemeSeed: Colors.teal,
       brightness: Brightness.dark,
     ),
+    // Otherwise Android may put white buttons on a light bar.
+    builder: (context, child) {
+      final colors = Theme.of(context).colorScheme;
+      final dark = colors.brightness == Brightness.dark;
+      return AnnotatedRegion(
+        value: SystemUiOverlayStyle(
+          systemNavigationBarColor: colors.surface,
+          systemNavigationBarIconBrightness: dark
+              ? Brightness.light
+              : Brightness.dark,
+          systemNavigationBarContrastEnforced: false,
+        ),
+        child: child!,
+      );
+    },
     home: HomePage(reader),
   );
 }
