@@ -2,6 +2,10 @@
 
 What changed for people who use the app. GitHub puts the part for each version in its release notes.
 
+## 0.1.2
+
+- Opening a link no longer lets Android's browser component send usage statistics to Google.
+
 ## 0.1.1
 
 - **Save audio** makes an audio file of a text or page, in the Downloads folder. It needs Android 10 or later.

@@ -9,6 +9,10 @@
         android:name=".HearsayApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false">
+        <!-- Otherwise the browser component may send usage statistics to Google. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
