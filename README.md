@@ -14,7 +14,7 @@ Download the `.apk` file from the [latest release](https://github.com/pavakpaul/
 - **Select text** in an app and choose **Read with Hearsay** from the selection menu. It starts in the background, so you stay in that app.
 - **Paste** text or a link.
 
-Reading goes on with the screen off or in another app. Pause, skip and stop on the lock screen or with headset buttons.
+Reading goes on with the screen off or in another app. Pause, skip, go back 5 seconds and stop on the lock screen or with headset buttons.
 
 The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly. Once the voice is downloaded, speech is made on the phone, and your text is not sent anywhere. Opening a shared link loads that page from its website, as a browser would.
 

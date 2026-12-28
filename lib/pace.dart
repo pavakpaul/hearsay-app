@@ -26,3 +26,19 @@ bool canStart({
 const _enough = 10.0;
 const _margin = 0.3; // seconds, to load the next part
 const _caution = 0.85; // some parts take longer than others
+
+/// Where to play from to go back [by] seconds, as a part and a second in it.
+/// [seconds] has the length of each part.
+(int, double) goBack(
+  List<double> seconds, {
+  required int part,
+  required double second,
+  required double by,
+}) {
+  var to = second - by;
+  while (to < 0 && part > 0) {
+    part--;
+    to += seconds[part];
+  }
+  return (part, to < 0 ? 0 : to);
+}

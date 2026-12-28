@@ -92,4 +92,13 @@ void main() {
     );
     expect(start, isTrue);
   });
+
+  test('goes back a few seconds, also into earlier parts', () {
+    (int, double) back(int part, double second) =>
+        goBack([4, 2, 10], part: part, second: second, by: 5);
+    expect(back(2, 7), (2, 2));
+    expect(back(2, 4), (1, 1));
+    expect(back(2, 1), (0, 2)); // over all of the short part
+    expect(back(0, 3), (0, 0));
+  });
 }

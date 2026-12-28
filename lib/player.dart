@@ -41,13 +41,22 @@ class ReadingStatus {
   final bool paused;
 }
 
-/// How far ahead to make speech. Making all of a long page at once would heat
+/// How far ahead to make speech, in seconds of listening. Making all of a long page at once would heat
 /// the phone, and be wasted if you stop early.
 const _stayAhead = 90.0;
 
 /// The GPU uses less battery but is slower, so it only takes over when this
 /// many seconds of speech are ready. Until then the CPU makes it.
 const _enoughForGpu = 12.0;
+
+const minSpeed = 0.5;
+const maxSpeed = 2.0;
+
+const _rewindControl = MediaControl(
+  androidIcon: 'drawable/ic_rewind',
+  label: 'Back 5 seconds',
+  action: MediaAction.rewind,
+);
 
 /// Makes and plays speech. Android keeps it running in the background, with
 /// controls on the lock screen and for headsets.
@@ -95,6 +104,9 @@ class Reader extends BaseAudioHandler {
     gpu: false,
   );
 
+  /// How fast speech plays. It can change while reading.
+  final speed = ValueNotifier(1.0);
+
   final _player = AudioPlayer();
   Speech? _speech;
   EngineOptions? _loaded;
@@ -119,6 +131,7 @@ class Reader extends BaseAudioHandler {
     try {
       final saved = jsonDecode(await (await _settings()).readAsString());
       final gpu = Gpu.instance != null && saved['gpu'] == true;
+      if (saved['speed'] case final num saved) await setSpeed(saved.toDouble());
       options = (
         model: options.model,
         threads: options.threads,
@@ -132,7 +145,7 @@ class Reader extends BaseAudioHandler {
 
   Future<void> saveSettings() async {
     try {
-      final settings = jsonEncode({'gpu': options.gpu});
+      final settings = jsonEncode({'gpu': options.gpu, 'speed': speed.value});
       await (await _settings()).writeAsString(settings, flush: true);
     } on FileSystemException {
       // Then the choice only lasts until the app restarts.
@@ -160,6 +173,7 @@ class Reader extends BaseAudioHandler {
           MediaControl.skipToPrevious,
           _paused ? MediaControl.play : MediaControl.pause,
           MediaControl.skipToNext,
+          _rewindControl,
           MediaControl.stop,
         ],
         androidCompactActionIndices: const [0, 1, 2],
@@ -170,6 +184,7 @@ class Reader extends BaseAudioHandler {
             : AudioProcessingState.ready,
         playing: _busy && !_paused,
         updatePosition: _player.position,
+        speed: speed.value,
         queueIndex: _player.currentIndex,
       ),
     );
@@ -246,6 +261,29 @@ class Reader extends BaseAudioHandler {
     } else {
       await _player.seek(Duration.zero);
     }
+  }
+
+  /// Goes back 5 seconds, into the part before if needed.
+  @override
+  Future<void> rewind() async {
+    if (!_started) return;
+    final (part, second) = goBack(
+      _seconds,
+      part: _player.currentIndex ?? 0,
+      second: _player.position.inMilliseconds / 1000,
+      by: 5,
+    );
+    await _player.seek(
+      Duration(milliseconds: (second * 1000).round()),
+      index: part,
+    );
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    this.speed.value = speed.clamp(minSpeed, maxSpeed);
+    await _player.setSpeed(this.speed.value);
+    _publish();
   }
 
   // The app was swiped away from the recent apps.
@@ -384,13 +422,14 @@ class Reader extends BaseAudioHandler {
     }
   }
 
-  /// Seconds of speech that are ready but not yet spoken.
+  /// Seconds of listening that are ready but not yet spoken.
   double get _ahead {
-    if (!_started) return _seconds.fold(0, (sum, s) => sum + s);
+    if (!_started) return _seconds.fold(0.0, (sum, s) => sum + s) / speed.value;
     if (_player.processingState == ProcessingState.completed) return 0;
     final rest = _seconds.skip(_player.currentIndex ?? 0);
     final position = _player.position.inMilliseconds / 1000;
-    return max(0, rest.fold(0.0, (sum, s) => sum + s) - position);
+    final left = rest.fold(0.0, (sum, s) => sum + s) - position;
+    return max(0, left / speed.value);
   }
 
   Future<void> _speak(
@@ -431,10 +470,10 @@ class Reader extends BaseAudioHandler {
       if (!_started) {
         ready.add(source);
         final start = canStart(
-          ready: made,
+          ready: made / speed.value,
           next: chunks.skip(i + 1).map((chunk) => chunk.length),
-          rate: characters / made,
-          speed: made / took,
+          rate: characters / made * speed.value,
+          speed: made / took / speed.value,
         );
         if (start) {
           await _player.setAudioSources(ready);

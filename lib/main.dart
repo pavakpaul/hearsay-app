@@ -202,7 +202,13 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
+              IconButton(
+                icon: const Icon(Icons.replay_5),
+                tooltip: 'Back 5 seconds',
+                onPressed: status.busy ? _reader.rewind : null,
+              ),
+              const SizedBox(width: 8),
               OutlinedButton(
                 onPressed: status.busy ? _reader.stop : null,
                 child: const Text('Stop'),
@@ -210,6 +216,27 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           const SizedBox(height: 12),
+          ValueListenableBuilder(
+            valueListenable: _reader.speed,
+            builder: (context, speed, _) => Row(
+              children: [
+                const Text('Speed'),
+                Expanded(
+                  child: Slider(
+                    min: minSpeed,
+                    max: maxSpeed,
+                    divisions: 15, // steps of 0.1
+                    value: speed,
+                    semanticFormatterCallback: (speed) =>
+                        '${speed.toStringAsFixed(1)} times',
+                    onChanged: _reader.setSpeed,
+                    onChangeEnd: (_) => _reader.saveSettings(),
+                  ),
+                ),
+                Text('${speed.toStringAsFixed(1)}×'),
+              ],
+            ),
+          ),
           Text(status.message),
           if (status.progress != null)
             LinearProgressIndicator(value: status.progress),
