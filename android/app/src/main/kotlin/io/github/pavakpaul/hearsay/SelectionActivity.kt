@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.widget.Toast
 import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import org.json.JSONObject
 
 /** Reads selected text without opening the app: it has no screen and closes at once. */
 class SelectionActivity : Activity() {
@@ -30,9 +32,16 @@ class SelectionActivity : Activity() {
         finish()
     }
 
-    /** The first use shows the download of the voice, and a link opens its page. */
+    /** The app's screen shows the download of the voice, and a link opens its page. */
     private fun needsScreen(text: String): Boolean {
-        val installed = filesDir.list()?.any { it.startsWith("kokoro-") && !it.endsWith(".partial") } ?: false
-        return !installed || Regex("""https?://\S+""").matches(text.trim())
+        val settings = try {
+            JSONObject(File(filesDir, "settings.json").readText())
+        } catch (e: Exception) {
+            JSONObject() // nothing has been chosen yet
+        }
+        val files = filesDir.list().orEmpty()
+        val installed = settings.optString("model", "kokoro-multi-lang-v1_0") in files &&
+            (!settings.optBoolean("gpu") || files.any { it.startsWith("gpu-model-") && it.endsWith(".onnx") })
+        return !installed || Regex("""https?://\S+""", RegexOption.IGNORE_CASE).matches(text.trim())
     }
 }

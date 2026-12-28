@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -33,9 +34,10 @@ enum KokoroModel {
   bool isInstalled(Directory root) => directory(root).existsSync();
 
   /// Downloads, verifies and unpacks the model. [onProgress] gets a fraction,
-  /// or null while unpacking.
+  /// or null while unpacking. The download stops when [cancelled] completes.
   Future<void> install(
     Directory root,
+    Future<void> cancelled,
     void Function(double?) onProgress,
   ) async {
     if (isInstalled(root)) return;
@@ -43,11 +45,16 @@ enum KokoroModel {
     if (work.existsSync()) work.deleteSync(recursive: true);
     work.createSync(recursive: true);
     try {
-      final archive = File(p.join(work.path, '$folder.tar.bz2'));
-      await _download('$_releases/$folder.tar.bz2', archive, onProgress);
-      onProgress(null);
-      await _check(archive.path, sha256);
+      final archive = File(p.join(root.path, '$folder.tar.bz2'));
+      await _fetch(
+        '$_releases/$folder.tar.bz2',
+        archive,
+        sha256,
+        cancelled,
+        onProgress,
+      );
       await _unpack(archive.path, work.path);
+      archive.deleteSync();
       // Renamed last, so a folder with the final name is always complete.
       await Directory(p.join(work.path, folder)).rename(directory(root).path);
     } finally {
@@ -74,45 +81,73 @@ abstract final class GpuModel {
 
   static Future<void> install(
     Directory root,
+    Future<void> cancelled,
     void Function(double?) onProgress,
   ) async {
     if (isInstalled(root)) return;
-    final partial = File('${file(root).path}.partial');
-    try {
-      await _download(_url, partial, onProgress);
-      onProgress(null);
-      await _check(partial.path, _sha256);
-      await partial.rename(file(root).path);
-    } finally {
-      if (partial.existsSync()) partial.deleteSync();
-    }
+    await _fetch(_url, file(root), _sha256, cancelled, onProgress);
   }
 }
 
-Future<void> _download(
+/// Downloads a file and checks it. [target] only exists once it is complete.
+Future<void> _fetch(
   String url,
   File target,
+  String sha256,
+  Future<void> cancelled,
   void Function(double?) onProgress,
 ) async {
-  final client = http.Client();
+  if (target.existsSync()) return;
+  final partial = File('${target.path}.partial');
+  await download(Uri.parse(url), partial, cancelled, onProgress);
+  onProgress(null);
   try {
-    final response = await client.send(http.Request('GET', Uri.parse(url)));
-    if (response.statusCode != 200) {
+    await _check(partial.path, sha256);
+  } on FormatException {
+    partial.deleteSync();
+    rethrow;
+  }
+  await partial.rename(target.path);
+}
+
+/// Goes on where an earlier download into [partial] ended.
+Future<void> download(
+  Uri url,
+  File partial,
+  Future<void> cancelled,
+  void Function(double?) onProgress, {
+  Duration patience = const Duration(seconds: 30),
+}) async {
+  final client = http.Client();
+  unawaited(cancelled.then((_) => client.close()));
+  try {
+    var done = partial.existsSync() ? partial.lengthSync() : 0;
+    final request = http.Request('GET', url);
+    if (done > 0) request.headers['Range'] = 'bytes=$done-';
+    final response = await client.send(request).timeout(patience);
+    if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
+      return; // It was complete already, or the check finds that it's wrong.
+    }
+    if (response.statusCode == HttpStatus.ok) {
+      done = 0; // The server starts again.
+    } else if (response.statusCode != HttpStatus.partialContent) {
       throw HttpException('The download failed (${response.statusCode}).');
     }
-    final total = response.contentLength;
-    var done = 0;
-    final sink = target.openWrite();
+    final length = response.contentLength;
+    final total = length == null ? null : done + length;
+    var shown = -1;
+    final file = await partial.open(
+      mode: done > 0 ? FileMode.append : FileMode.write,
+    );
     try {
-      await sink.addStream(
-        response.stream.map((bytes) {
-          done += bytes.length;
-          if (total != null) onProgress(done / total);
-          return bytes;
-        }),
-      );
+      await for (final bytes in response.stream.timeout(patience)) {
+        await file.writeFrom(bytes);
+        done += bytes.length;
+        final percent = total == null ? -1 : done * 100 ~/ total;
+        if (percent > shown) onProgress((shown = percent) / 100);
+      }
     } finally {
-      await sink.close();
+      await file.close();
     }
   } finally {
     client.close();

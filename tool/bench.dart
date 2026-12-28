@@ -1,5 +1,6 @@
 // Installs a model as the app does and times it on this computer. On Linux:
 // LD_LIBRARY_PATH=<folder of libsherpa-onnx-c-api.so> dart run tool/bench.dart <folder> [compact|full]
+import 'dart:async';
 import 'dart:io';
 
 import 'package:hearsay/model.dart';
@@ -10,7 +11,7 @@ Future<void> main(List<String> args) async {
   final root = Directory(args[0])..createSync(recursive: true);
   final model = KokoroModel.values.byName(args.elementAtOrNull(1) ?? 'full');
   final clock = Stopwatch()..start();
-  await model.install(root, (done) {
+  await model.install(root, Completer<void>().future, (done) {
     if (done == null) {
       stdout.writeln('Downloaded after ${clock.elapsed.inSeconds} s');
     }

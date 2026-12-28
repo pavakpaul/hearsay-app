@@ -1,6 +1,8 @@
 /// Splits text into chunks that are quick to turn into speech one at a time.
 library;
 
+import 'dart:math';
+
 const maxChunk = 300;
 
 final _abbreviation = RegExp(
@@ -8,6 +10,11 @@ final _abbreviation = RegExp(
   caseSensitive: false,
 );
 final _sentenceEnd = RegExp(r'''[.!?…]+["'”’)\]]*(?=\s)|[。！？]+[”’」』）]*''');
+// Not every language has spaces around links, so its letters end one too.
+final _link = RegExp(
+  r'https?://[^\s<>"“”«»—…，。、；：！？（）「」『』【】《》\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]+',
+  caseSensitive: false,
+);
 final _speakable = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
 List<String> _sentences(String paragraph) {
@@ -15,7 +22,8 @@ List<String> _sentences(String paragraph) {
   var start = 0;
   for (final match in _sentenceEnd.allMatches(paragraph)) {
     final sentence = paragraph.substring(start, match.end).trim();
-    if (_abbreviation.hasMatch(sentence)) continue;
+    final tail = sentence.substring(max(0, sentence.length - 12));
+    if (_abbreviation.hasMatch(tail)) continue;
     out.add(sentence);
     start = match.end;
   }
@@ -73,7 +81,7 @@ List<String> chunkText(String text) {
   final chunks = <String>[];
   for (final raw in text.split(RegExp(r'\n+'))) {
     final paragraph = raw
-        .replaceAll(RegExp(r'https?://\S+'), 'link')
+        .replaceAllMapped(_link, (match) => 'link${_after(match[0]!)}')
         .replaceAll(RegExp(r'[\u200B\u00AD]'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
@@ -101,8 +109,44 @@ List<String> chunkText(String text) {
 
 /// The first web address in shared text, such as "Post title https://...".
 Uri? findLink(String text) {
-  final match = RegExp(r'https?://[^\s<>"]+').firstMatch(text)?[0];
-  if (match == null) return null;
-  final uri = Uri.tryParse(match.replaceFirst(RegExp(r'[.,;:!?)\]]+$'), ''));
+  final found = _link.firstMatch(text)?[0];
+  if (found == null) return null;
+  final link = found.substring(0, found.length - _after(found).length);
+  final uri = Uri.tryParse(link);
   return uri != null && uri.host.isNotEmpty ? uri : null;
 }
+
+/// The marks at the end of [found] that belong to the text around the link.
+String _after(String found) {
+  var link = found;
+  // Marks after the link aren't part of it, but in "/Mercury_(planet)" they are.
+  while (true) {
+    final end = link[link.length - 1];
+    final open = const {')': '(', ']': '['}[end];
+    final extra = open == null
+        ? '.,;:!?\'”’'.contains(end)
+        : end.allMatches(link).length > open.allMatches(link).length;
+    if (!extra) break;
+    link = link.substring(0, link.length - 1);
+  }
+  return found.substring(link.length);
+}
+
+/// Whether there is nothing but a link in [text].
+bool isLink(String text) =>
+    _link.matchAsPrefix(text.trim())?.end == text.trim().length &&
+    findLink(text) != null;
+
+/// The page to open for [link]. Android only opens secure pages, and the app
+/// can only find the text in Reddit's present design.
+Uri pageFor(Uri link) => link.replace(
+  scheme: 'https',
+  host:
+      const {
+        'old.reddit.com',
+        'new.reddit.com',
+        'np.reddit.com',
+      }.contains(link.host)
+      ? 'www.reddit.com'
+      : link.host,
+);

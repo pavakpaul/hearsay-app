@@ -101,4 +101,38 @@ void main() {
     expect(back(2, 1), (0, 2)); // over all of the short part
     expect(back(0, 3), (0, 0));
   });
+
+  test('finds the whole link and nothing else', () {
+    String? find(String text) => findLink(text)?.toString();
+    const planet = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
+    expect(find('Title $planet'), planet);
+    expect(find('(see $planet).'), planet);
+    expect(find('(see https://a.com/b).'), 'https://a.com/b');
+    expect(find('请看https://a.com/b这是很好的文章。'), 'https://a.com/b');
+    expect(find('https://a.com/b”'), 'https://a.com/b');
+    expect(find('no link, https:// neither'), isNull);
+  });
+
+  test('knows when the text is only a link', () {
+    expect(isLink(' https://en.wikipedia.org/wiki/Café \n'), isTrue);
+    expect(isLink('HTTPS://Example.com/A.'), isTrue);
+    expect(isLink('https://a.com and more'), isFalse);
+    expect(isLink('hello'), isFalse);
+  });
+
+  test('keeps the text around links', () {
+    expect(chunkText('请看https://a.com/b这是很好的文章。').join(), contains('文章'));
+    expect(chunkText('Read this (at https://a.com/b). Then go.'), [
+      'Read this (at link).',
+      'Then go.',
+    ]);
+  });
+
+  test('opens the secure and present version of a page', () {
+    expect(
+      pageFor(Uri.parse('http://old.reddit.com/r/a/comments/b/?x=1'))
+          .toString(),
+      'https://www.reddit.com/r/a/comments/b/?x=1',
+    );
+  });
 }

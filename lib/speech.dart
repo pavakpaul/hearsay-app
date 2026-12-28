@@ -96,9 +96,13 @@ Future<void> _run((SendPort, EngineOptions) start) async {
   final clock = Stopwatch()..start();
   initBindings();
   final gpu = options.gpu ? Gpu.instance! : null;
+  final OfflineTts tts;
   gpu?.use(true);
-  final tts = openKokoro(options);
-  gpu?.use(false);
+  try {
+    tts = openKokoro(options);
+  } finally {
+    gpu?.use(false); // another model may be opened on this thread later
+  }
   if (gpu != null && gpu.takeResult() != GpuResult.done) {
     final why = gpu.message;
     tts.free();

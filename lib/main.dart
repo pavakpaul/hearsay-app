@@ -73,16 +73,18 @@ class _HomePageState extends State<HomePage> {
 
   Reader get _reader => widget.reader;
 
-  void _choose({KokoroModel? model, int? threads, int? voice, bool? gpu}) =>
-      setState(() {
-        final now = _reader.options;
-        _reader.options = (
-          model: model ?? now.model,
-          threads: threads ?? now.threads,
-          voice: voice ?? now.voice,
-          gpu: gpu ?? now.gpu,
-        );
-      });
+  void _choose({KokoroModel? model, int? threads, int? voice, bool? gpu}) {
+    setState(() {
+      final now = _reader.options;
+      _reader.options = (
+        model: model ?? now.model,
+        threads: threads ?? now.threads,
+        voice: voice ?? now.voice,
+        gpu: gpu ?? now.gpu,
+      );
+    });
+    unawaited(_reader.saveSettings());
+  }
 
   void _showText() {
     final text = _reader.text.value;
@@ -135,10 +137,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _read() async {
-    final link = findLink(_text.text);
-    if (link != null && _text.text.trim() == link.toString()) {
-      return _open(link);
-    }
+    if (isLink(_text.text)) return _open(findLink(_text.text)!);
     await _reader.read(_text.text);
   }
 
@@ -206,7 +205,7 @@ class _HomePageState extends State<HomePage> {
               IconButton(
                 icon: const Icon(Icons.replay_5),
                 tooltip: 'Back 5 seconds',
-                onPressed: status.busy ? _reader.rewind : null,
+                onPressed: status.started ? _reader.rewind : null,
               ),
               const SizedBox(width: 8),
               OutlinedButton(
@@ -218,23 +217,25 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 12),
           ValueListenableBuilder(
             valueListenable: _reader.speed,
-            builder: (context, speed, _) => Row(
-              children: [
-                const Text('Speed'),
-                Expanded(
-                  child: Slider(
-                    min: minSpeed,
-                    max: maxSpeed,
-                    divisions: 15, // steps of 0.1
-                    value: speed,
-                    semanticFormatterCallback: (speed) =>
-                        '${speed.toStringAsFixed(1)} times',
-                    onChanged: _reader.setSpeed,
-                    onChangeEnd: (_) => _reader.saveSettings(),
+            builder: (context, speed, _) => MergeSemantics(
+              child: Row(
+                children: [
+                  const Text('Speed'),
+                  Expanded(
+                    child: Slider(
+                      min: minSpeed,
+                      max: maxSpeed,
+                      divisions: 15, // steps of 0.1
+                      value: speed,
+                      semanticFormatterCallback: (speed) =>
+                          '${speed.toStringAsFixed(1)} times',
+                      onChanged: _reader.setSpeed,
+                      onChangeEnd: (_) => _reader.saveSettings(),
+                    ),
                   ),
-                ),
-                Text('${speed.toStringAsFixed(1)}×'),
-              ],
+                  ExcludeSemantics(child: Text('${speed.toStringAsFixed(1)}×')),
+                ],
+              ),
             ),
           ),
           Text(status.message),
@@ -265,10 +266,9 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 12),
           Text('CPU threads', style: Theme.of(context).textTheme.labelLarge),
           SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 2, label: Text('2')),
-              ButtonSegment(value: 4, label: Text('4')),
-              ButtonSegment(value: 6, label: Text('6')),
+            segments: [
+              for (final threads in threadCounts)
+                ButtonSegment(value: threads, label: Text('$threads')),
             ],
             selected: {_reader.options.threads},
             onSelectionChanged: status.busy
@@ -295,12 +295,7 @@ class _HomePageState extends State<HomePage> {
                 'Downloads ${GpuModel.size} the first time.',
               ),
               value: _reader.options.gpu,
-              onChanged: status.busy
-                  ? null
-                  : (value) {
-                      _choose(gpu: value);
-                      unawaited(_reader.saveSettings());
-                    },
+              onChanged: status.busy ? null : (value) => _choose(gpu: value),
             ),
         ],
       ),

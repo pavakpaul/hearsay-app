@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -32,6 +33,7 @@ class ReadingStatus {
     this.results = '',
     this.busy = false,
     this.paused = false,
+    this.started = false,
   });
 
   final String message;
@@ -39,6 +41,7 @@ class ReadingStatus {
   final String results;
   final bool busy;
   final bool paused;
+  final bool started; // there is something to hear
 }
 
 /// How far ahead to make speech, in seconds of listening. Making all of a long page at once would heat
@@ -51,6 +54,7 @@ const _enoughForGpu = 12.0;
 
 const minSpeed = 0.5;
 const maxSpeed = 2.0;
+const threadCounts = [2, 4, 6];
 
 const _rewindControl = MediaControl(
   androidIcon: 'drawable/ic_rewind',
@@ -66,6 +70,7 @@ class Reader extends BaseAudioHandler {
       (_) => _publish(),
       onError: (Object error) => _fail(error, _run),
     );
+    _player.errorStream.listen((error) => _fail(error, _run));
     _player.playingStream.listen((playing) {
       // A call or another app can also pause the speech.
       if (_busy && _started && _paused == playing) {
@@ -85,10 +90,13 @@ class Reader extends BaseAudioHandler {
         androidNotificationIcon: 'drawable/ic_notification',
       ),
     );
-    await (await AudioSession.instance).configure(
-      const AudioSessionConfiguration.speech(),
-    );
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.speech());
+    session.interruptionEventStream.listen(reader._interrupt);
+    // Headphones were unplugged.
+    session.becomingNoisyEventStream.listen((_) => reader.pause());
     await reader._loadSettings();
+    reader._deleteSpeech(); // if the app was closed while reading
     return reader;
   }
 
@@ -107,11 +115,12 @@ class Reader extends BaseAudioHandler {
   /// How fast speech plays. It can change while reading.
   final speed = ValueNotifier(1.0);
 
-  final _player = AudioPlayer();
+  final _player = AudioPlayer(handleInterruptions: false); // see _interrupt
   Speech? _speech;
   EngineOptions? _loaded;
   Speech? _gpuSpeech;
   EngineOptions? _gpuLoaded;
+  var _gpuTested = false; // it has made speech
   Future<void>? _gpuOpening; // while its model loads
   String? _gpuProblem; // until the app restarts
 
@@ -119,36 +128,78 @@ class Reader extends BaseAudioHandler {
   Future<void> _last = Future.value(); // the previous reading, until it ends
   var _busy = false;
   var _paused = false;
+  var _interrupted = false; // paused by a call, until it ends
+  var _ended = Completer<void>(); // when this reading is stopped
   var _started = false; // the player has something to play
   var _allMade = false;
   final _seconds = <double>[]; // the length of each part
 
-  static Future<File> _settings() async => File(
-    p.join((await getApplicationSupportDirectory()).path, 'settings.json'),
-  );
+  static Future<File> _file(String name) async =>
+      File(p.join((await getApplicationSupportDirectory()).path, name));
+
+  // SelectionActivity.kt also reads these.
+  static Future<File> _settings() => _file('settings.json');
 
   Future<void> _loadSettings() async {
     try {
       final saved = jsonDecode(await (await _settings()).readAsString());
-      final gpu = Gpu.instance != null && saved['gpu'] == true;
       if (saved['speed'] case final num saved) await setSpeed(saved.toDouble());
+      T known<T>(Iterable<T> all, Object? saved, T other) =>
+          all.contains(saved) ? saved as T : other;
       options = (
-        model: options.model,
-        threads: options.threads,
-        voice: options.voice,
-        gpu: gpu,
+        model: KokoroModel.values.firstWhere(
+          (model) => model.folder == saved['model'],
+          orElse: () => options.model,
+        ),
+        threads: known(threadCounts, saved['threads'], options.threads),
+        voice: known(voices.values, saved['voice'], options.voice),
+        gpu: Gpu.instance != null && saved['gpu'] == true,
       );
     } catch (_) {
       // Nothing has been saved yet, or it can't be read.
     }
+    final trying = await _tryingGpu();
+    if (!trying.existsSync()) return;
+    trying.deleteSync();
+    if (!options.gpu) return;
+    options = (
+      model: options.model,
+      threads: options.threads,
+      voice: options.voice,
+      gpu: false,
+    );
+    await saveSettings();
+    _show(
+      'The app closed while it was starting the GPU, so "Save battery" is now off.',
+    );
   }
 
   Future<void> saveSettings() async {
     try {
-      final settings = jsonEncode({'gpu': options.gpu, 'speed': speed.value});
+      final settings = jsonEncode({
+        'model': options.model.folder,
+        'threads': options.threads,
+        'voice': options.voice,
+        'gpu': options.gpu,
+        'speed': speed.value,
+      });
       await (await _settings()).writeAsString(settings, flush: true);
     } on FileSystemException {
       // Then the choice only lasts until the app restarts.
+    }
+  }
+
+  /// There while the GPU does something for the first time. A bad driver can
+  /// close the app, and it would do so at every reading.
+  static Future<File> _tryingGpu() => _file('trying-gpu');
+
+  Future<T> _tryGpu<T>(Future<T> Function() work) async {
+    final trying = await _tryingGpu();
+    trying.createSync();
+    try {
+      return await work();
+    } finally {
+      if (trying.existsSync()) trying.deleteSync();
     }
   }
 
@@ -159,6 +210,7 @@ class Reader extends BaseAudioHandler {
       results: results ?? status.value.results,
       busy: _busy,
       paused: _paused,
+      started: _started,
     );
   }
 
@@ -182,7 +234,8 @@ class Reader extends BaseAudioHandler {
             : waiting
             ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
-        playing: _busy && !_paused,
+        // Android may not let speech go on after a call if it has seen a pause.
+        playing: _busy && (!_paused || _interrupted),
         updatePosition: _player.position,
         speed: speed.value,
         queueIndex: _player.currentIndex,
@@ -193,12 +246,7 @@ class Reader extends BaseAudioHandler {
   Future<void> read(String text) async {
     final options = this.options;
     this.text.value = text;
-    await _halt();
-    final run = _run;
-    _busy = true;
-    _paused = false;
-    _started = false;
-    _allMade = false;
+    final run = _newRun(busy: true);
     _seconds.clear();
     final title = text.trim().split('\n').first;
     mediaItem.add(
@@ -208,32 +256,60 @@ class Reader extends BaseAudioHandler {
         artist: 'Hearsay',
       ),
     );
-    _show('Starting…');
+    _show('Starting…', results: '');
     _publish();
+    await _player.stop();
     final reading = _last.then((_) => _read(text, options, run));
     _last = reading;
     await reading;
   }
 
-  Future<void> _halt() async {
-    _run++;
-    _busy = false;
+  /// Ends the reading that is going on. Nothing here may wait, so that two
+  /// readings can't get the same number.
+  int _newRun({required bool busy}) {
+    _ended.complete();
+    _ended = Completer();
+    _busy = busy;
+    _paused = false;
+    _interrupted = false;
+    _started = false;
+    _allMade = false;
     Gpu.instance?.stop(true); // what it is making isn't needed any more
-    await _player.stop();
+    return ++_run;
   }
 
-  @override
-  Future<void> stop() async {
-    await _halt();
-    _show('Stopped.');
+  Future<void> _end(String message) async {
+    _newRun(busy: false);
+    _show(message);
     _publish();
-    await super.stop();
+    await _player.stop();
+    _deleteSpeech();
   }
+
+  /// The speech takes up space, and may be private.
+  void _deleteSpeech() {
+    _last = _last.then((_) async {
+      if (_busy) return; // the new reading does it
+      try {
+        final folder = await _speechFolder();
+        if (folder.existsSync()) folder.deleteSync(recursive: true);
+      } on FileSystemException {
+        // The next reading tries again.
+      }
+    });
+  }
+
+  static Future<Directory> _speechFolder() async =>
+      Directory(p.join((await getTemporaryDirectory()).path, 'speech'));
+
+  @override
+  Future<void> stop() => _end('Stopped.');
 
   @override
   Future<void> pause() async {
     if (!_busy) return;
     _paused = true;
+    _interrupted = false;
     _show(status.value.message);
     _publish();
     await _player.pause();
@@ -243,9 +319,24 @@ class Reader extends BaseAudioHandler {
   Future<void> play() async {
     if (!_busy) return;
     _paused = false;
+    _interrupted = false;
     _show(status.value.message);
     _publish();
     if (_started) unawaited(_player.play()); // completes when speech ends
+  }
+
+  /// Another app wants to be heard, such as for a call.
+  Future<void> _interrupt(AudioInterruptionEvent event) async {
+    if (!event.begin) {
+      if (_interrupted) await play();
+    } else if (_busy && (!_paused || _interrupted)) {
+      _paused = true;
+      // Otherwise the other app keeps the sound, and speech stays paused.
+      _interrupted = event.type != AudioInterruptionType.unknown;
+      _show(status.value.message);
+      _publish();
+      await _player.pause();
+    }
   }
 
   @override
@@ -293,10 +384,13 @@ class Reader extends BaseAudioHandler {
   }
 
   Future<void> _fail(Object error, int run) async {
-    if (run != _run) return;
-    await _halt();
-    _show('That did not work: $error');
-    _publish();
+    if (run != _run || !_busy) return;
+    await _end(switch (error) {
+      SocketException() || TimeoutException() || ClientException() => 'The download stopped. Check the internet connection, and try again to go on with it.',
+      FileSystemException() =>
+        'That could not be saved. Is there enough space on the phone? ($error)',
+      _ => 'That did not work: $error',
+    });
   }
 
   Future<void> _read(String text, ReadingOptions options, int run) async {
@@ -311,9 +405,7 @@ class Reader extends BaseAudioHandler {
         await _speak(chunks, options, run);
         if (stopped()) return;
       }
-      await _halt();
-      _show(chunks.isEmpty ? 'There is nothing to read.' : 'Finished.');
-      _publish();
+      await _end(chunks.isEmpty ? 'There is nothing to read.' : 'Finished.');
     } catch (error) {
       await _fail(error, run);
     }
@@ -335,6 +427,22 @@ class Reader extends BaseAudioHandler {
     });
   }
 
+  Future<void> _installGpuModel(Directory root, Future<void> ended) async {
+    try {
+      await GpuModel.install(root, ended, (done) {
+        if (!_busy) return;
+        _show(
+          done == null
+              ? 'Checking the GPU model…'
+              : 'Downloading the GPU model (${GpuModel.size}), ${(done * 100).round()}%',
+          progress: done,
+        );
+      });
+    } catch (_) {
+      // The CPU does this reading, and the next one tries again.
+    }
+  }
+
   Future<void> _open(EngineOptions wanted) async {
     if (_loaded == wanted) return;
     await _speech?.stop();
@@ -347,8 +455,10 @@ class Reader extends BaseAudioHandler {
   Future<void> _load(ReadingOptions options, bool Function() stopped) async {
     final model = options.model;
     final root = await getApplicationSupportDirectory();
-    await model.install(root, (done) {
-      if (stopped()) return;
+    final ended = _ended.future;
+    // A new reading may be waiting for the unpacking to end.
+    await model.install(root, ended, (done) {
+      if (!_busy) return;
       _show(
         done == null
             ? 'Unpacking the voice model. This can take a minute or two…'
@@ -357,15 +467,8 @@ class Reader extends BaseAudioHandler {
       );
     });
     if (options.gpu) {
-      await GpuModel.install(root, (done) {
-        if (stopped()) return;
-        _show(
-          done == null
-              ? 'Checking the GPU model…'
-              : 'Downloading the GPU model (${GpuModel.size}), ${(done * 100).round()}%',
-          progress: done,
-        );
-      });
+      if (stopped()) return;
+      await _installGpuModel(root, ended);
     } else {
       await _closeGpu(); // frees its memory
     }
@@ -382,7 +485,8 @@ class Reader extends BaseAudioHandler {
       _gpuSpeech = null;
       _gpuLoaded = null;
       await old?.stop();
-      _gpuSpeech = await Speech.start(wanted);
+      _gpuTested = false;
+      _gpuSpeech = await _tryGpu(() => Speech.start(wanted));
       _gpuLoaded = wanted;
     } catch (error) {
       _gpuProblem = '$error';
@@ -408,6 +512,7 @@ class Reader extends BaseAudioHandler {
     if (!options.gpu || !_started || _gpuProblem != null) return null;
     try {
       final root = await getApplicationSupportDirectory();
+      if (!GpuModel.isInstalled(root)) return null;
       final wanted = gpuOptions(options.model, root);
       if (_gpuOpening != null) return null;
       if (_gpuLoaded != wanted) {
@@ -415,7 +520,11 @@ class Reader extends BaseAudioHandler {
         return null;
       }
       if (_ahead < _enoughForGpu) return null;
-      return await _gpuSpeech!.synthesize(text, options.voice, path);
+      Future<Clip?> make() => _gpuSpeech!.synthesize(text, options.voice, path);
+      if (_gpuTested) return await make();
+      final clip = await _tryGpu(make);
+      _gpuTested = clip != null;
+      return clip;
     } catch (error) {
       _gpuProblem = '$error';
       return null;
@@ -441,9 +550,8 @@ class Reader extends BaseAudioHandler {
     final speech = _speech!;
     final wait = Stopwatch()..start();
     var characters = 0, waited = 0.0;
-    final folder = Directory(
-      p.join((await getTemporaryDirectory()).path, 'speech'),
-    );
+    final ended = _ended.future;
+    final folder = await _speechFolder();
     if (folder.existsSync()) folder.deleteSync(recursive: true);
     folder.createSync(recursive: true);
 
@@ -508,8 +616,11 @@ class Reader extends BaseAudioHandler {
       );
       _publish();
     }
-    await _player.processingStateStream.firstWhere(
-      (state) => stopped() || state == ProcessingState.completed,
+    final finished = _player.playbackEventStream.firstWhere(
+      (event) =>
+          event.processingState == ProcessingState.completed &&
+          event.currentIndex == chunks.length - 1,
     );
+    await Future.any([finished, ended]);
   }
 }

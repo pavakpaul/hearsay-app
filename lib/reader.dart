@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'text.dart';
+
 /// Opens a page as a browser would, and returns its main text once it's there.
 /// The page stays visible, so that you can log in or close a notice.
 class PageReader extends StatefulWidget {
@@ -23,6 +25,9 @@ class _PageReaderState extends State<PageReader> {
   Timer? _timer;
   var _attempts = 0;
   var _asked = false; // by hand, so that any text will do
+  var _failed = false;
+  var _done = false;
+  late var _host = pageFor(widget.link).host;
   var _status = 'Opening the page…';
 
   @override
@@ -30,7 +35,6 @@ class _PageReaderState extends State<PageReader> {
     super.initState();
     _page = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..addJavaScriptChannel('Hearsay', onMessageReceived: _receive)
       ..setNavigationDelegate(
         NavigationDelegate(
           // Pages may try to open their own app instead.
@@ -42,20 +46,37 @@ class _PageReaderState extends State<PageReader> {
               ].contains(Uri.tryParse(request.url)?.scheme)
               ? NavigationDecision.navigate
               : NavigationDecision.prevent,
-          onPageFinished: (_) => _watch(),
+          onPageStarted: (_) {
+            _asked = false;
+            _failed = false;
+          },
+          // It also finishes when the page did not open.
+          onPageFinished: (_) {
+            if (!_failed) _watch(10);
+          },
+          // A link may lead to another site.
+          onUrlChange: (change) {
+            final host = Uri.tryParse(change.url ?? '')?.host ?? '';
+            if (host.isNotEmpty && mounted) setState(() => _host = host);
+          },
           onWebResourceError: (error) {
             if (error.isForMainFrame ?? false) {
+              _failed = true;
+              _timer?.cancel();
               _show('The page did not open: ${error.description}');
             }
           },
         ),
       )
-      ..loadRequest(widget.link);
+      ..loadRequest(pageFor(widget.link));
+    _watch(30, 'Opening the page…'); // some pages never finish
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    // Otherwise the page may go on for a while.
+    _page.loadRequest(Uri.parse('about:blank')).ignore();
     super.dispose();
   }
 
@@ -63,12 +84,14 @@ class _PageReaderState extends State<PageReader> {
     if (mounted) setState(() => _status = status);
   }
 
-  void _watch() {
+  /// Looks for the text every second, for a number of [seconds].
+  void _watch(int seconds, [String status = 'Looking for the text…']) {
+    if (_done) return;
     _timer?.cancel();
     _attempts = 0;
-    _show('Looking for the text…');
+    _show(status);
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (++_attempts > 10) {
+      if (++_attempts > seconds) {
         timer.cancel();
         _show('No text found yet. Log in or open it, then tap Read this page.');
       } else {
@@ -80,30 +103,37 @@ class _PageReaderState extends State<PageReader> {
   Future<void> _extract() async {
     try {
       final script = await _script;
-      if (mounted) await _page.runJavaScript(script);
+      if (!mounted) return;
+      // A message channel would also be open to the advertisements in a page.
+      Object? found = await _page.runJavaScriptReturningResult(script);
+      // Android gives the text as JSON once more.
+      for (var i = 0; i < 2 && found is String; i++) {
+        found = jsonDecode(found);
+      }
+      if (found case {'sure': bool sure, 'text': String text}) {
+        _receive(sure, text);
+      }
     } on PlatformException {
       // The page was changing; the next attempt may work.
+    } on FormatException {
+      // There is no page yet.
     }
   }
 
-  void _receive(JavaScriptMessage message) {
-    if (!mounted) return;
-    final Object? found;
-    try {
-      found = jsonDecode(message.message);
-    } on FormatException {
+  void _receive(bool sure, String text) {
+    if (!mounted || _done || !(sure || _asked)) return;
+    if (text.trim().isEmpty) {
+      if (_asked) _show('There is no text on this page.');
       return;
     }
-    if (found case {'sure': bool sure, 'text': String text}) {
-      if (text.trim().isEmpty || !(sure || _asked)) return;
-      _timer?.cancel();
-      Navigator.of(context).pop(text);
-    }
+    _done = true; // a second result would close the app's own screen too
+    _timer?.cancel();
+    Navigator.of(context).pop(text);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.link.host)),
+    appBar: AppBar(title: Text(_host)),
     body: Column(
       children: [
         Padding(padding: const EdgeInsets.all(8), child: Text(_status)),

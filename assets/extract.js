@@ -1,19 +1,38 @@
-// Sends the main text of the page to the app. `sure` means that it is clearly
+// Gives the app the main text of the page. `sure` means that it is clearly
 // a post or an article, not a login page or a notice.
 (() => {
+  const block = 'br, p, div, li, tr, td, th, dt, dd, pre, blockquote, h1, h2, h3, h4, h5, h6';
   const clean = (element) => {
     const copy = element.cloneNode(true);
-    copy.querySelectorAll('script, style, noscript, sup.reference, button, svg').forEach((e) => e.remove());
+    copy.querySelectorAll('script, style, noscript, sup.reference, .mw-editsection, button, svg').forEach((e) => e.remove());
+    // Otherwise the words around them become one word.
+    copy.querySelectorAll(block).forEach((e) => { e.before(' '); e.after(' '); });
     return copy.textContent.replace(/\s+/g, ' ').trim();
   };
+  const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar';
   const blocks = (root) => {
+    const inside = (e, selector) => {
+      const found = e.closest(selector);
+      return found && found !== root && root.contains(found) ? found : null;
+    };
+    // Some sites put the whole page in a form.
+    const half = root.textContent.length / 2;
+    const forms = new Set([...root.querySelectorAll('form')].filter((form) => form.textContent.length < half));
     const all = [...root.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, pre')]
-      .filter((e) => !e.closest('nav, footer, aside, form, [role="navigation"], [role="dialog"]'))
-      .filter((e) => !e.parentElement.closest('p, li, blockquote, pre'));
+      .filter((e) => !inside(e, aside) && !forms.has(inside(e, 'form')))
+      .filter((e) => !inside(e.parentElement, 'p, li, blockquote, pre'));
     return all.map(clean).filter(Boolean);
   };
-  const send = (sure, parts) =>
-    window.Hearsay.postMessage(JSON.stringify({ sure, text: parts.filter(Boolean).join('\n').slice(0, 500000) }));
+  const result = (sure, parts) => JSON.stringify({
+    // While the page is still coming in, there may be more text.
+    sure: sure && document.readyState !== 'loading',
+    text: parts.filter(Boolean).join('\n').slice(0, 500000),
+  });
+
+  if (document.contentType === 'text/plain') {
+    // Lines are often cut at a fixed length. Only empty lines end a paragraph.
+    return result(true, [document.body.innerText.replace(/\r/g, '').replace(/([^\n])\n(?=[^\n])/g, '$1 ')]);
+  }
 
   if (/(^|\.)reddit\.com$/.test(location.hostname)) {
     // A link to a comment: /r/name/comments/post/title-or-"comment"/comment
@@ -21,24 +40,33 @@
     if (comment) {
       const body = document.getElementById(`t1_${comment}-comment-rtjson-content`);
       // Not the post instead: the comment may still be loading.
-      if (!body) return send(false, blocks(document.body));
+      if (!body) return result(false, blocks(document.body));
       const text = blocks(body);
-      return send(true, text.length ? text : [clean(body)]);
+      return result(true, text.length ? text : [clean(body)]);
     }
     const post = document.querySelector('shreddit-post');
-    if (!post) return send(false, blocks(document.body));
+    if (!post) return result(false, blocks(document.body));
     const body = post.querySelector('[slot="text-body"]');
     const text = body ? blocks(body) : [];
-    return send(true, [post.getAttribute('post-title'), ...(text.length ? text : [body && clean(body)])]);
+    return result(true, [post.getAttribute('post-title'), ...(text.length ? text : [body && clean(body)])]);
+  }
+
+  // Hacker News has the first paragraph of each comment outside of any <p>.
+  if (location.hostname === 'news.ycombinator.com') {
+    const all = [...document.querySelectorAll('.fatitem .titleline > a, .toptext, .commtext')];
+    if (all.length) return result(true, all.map((e) => e.innerText));
   }
 
   const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + p.textContent.length, 0);
   const root = [...document.querySelectorAll('article, main, [role="main"]')]
     .reduce((best, e) => (size(e) > size(best) ? e : best), document.createElement('div'));
   const found = size(root) > 0;
-  const parts = blocks(found ? root : document.body);
+  const whole = found ? root : document.body;
+  let parts = blocks(whole);
+  // Some pages have their text outside of paragraphs.
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  if (length < whole.innerText.length / 4) parts = [whole.innerText];
   const title = document.querySelector('h1');
-  if (title && !parts.includes(clean(title))) parts.unshift(clean(title));
-  // Some pages, such as Hacker News, have no paragraphs at all.
-  send(found && size(root) > 500, parts.length ? parts : [document.body.innerText]);
+  if (title && !parts.some((part) => part.includes(clean(title)))) parts.unshift(clean(title));
+  return result(found && size(root) > 500, parts);
 })();
