@@ -4,12 +4,13 @@
   const block = 'br, p, div, li, tr, td, th, dt, dd, pre, blockquote, h1, h2, h3, h4, h5, h6';
   const clean = (element) => {
     const copy = element.cloneNode(true);
-    copy.querySelectorAll('script, style, noscript, sup.reference, .mw-editsection, button, svg').forEach((e) => e.remove());
+    copy.querySelectorAll('script, style, noscript, sup.reference, .mw-editsection, .headerlink, button, svg').forEach((e) => e.remove());
     // Otherwise the words around them become one word.
     copy.querySelectorAll(block).forEach((e) => { e.before(' '); e.after(' '); });
     return copy.textContent.replace(/\s+/g, ' ').trim();
   };
   const aside = 'nav, footer, aside, [role="navigation"], [role="dialog"], ol.references, .refbegin, .navbox, .vector-page-toolbar, .vector-menu, .minerva__tab-container';
+  const linked = (e) => [...e.querySelectorAll('a')].reduce((sum, a) => sum + a.textContent.trim().length, 0);
   const blocks = (root) => {
     const inside = (e, selector) => {
       const found = e.closest(selector);
@@ -20,7 +21,9 @@
     const forms = new Set([...root.querySelectorAll('form')].filter((form) => form.textContent.length < half));
     const all = [...root.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, pre')]
       .filter((e) => !inside(e, aside) && !forms.has(inside(e, 'form')))
-      .filter((e) => !inside(e.parentElement, 'p, li, blockquote, pre'));
+      .filter((e) => !inside(e.parentElement, 'p, li, blockquote, pre'))
+      // Outside of an article, lines that are only links are menus.
+      .filter((e) => root !== document.body || !e.matches('p, li') || linked(e) < e.textContent.trim().length * 0.7);
     return all.map(clean).filter(Boolean);
   };
   const result = (sure, parts) => JSON.stringify({
@@ -53,13 +56,15 @@
 
   // Hacker News has the first paragraph of each comment outside of any <p>.
   if (location.hostname === 'news.ycombinator.com') {
-    const all = [...document.querySelectorAll('.fatitem .titleline > a, .toptext, .commtext')];
+    const all = [...document.querySelectorAll('.titleline > a, .toptext, .commtext')];
     if (all.length) return result(true, all.map((e) => e.innerText));
   }
 
   const size = (root) => [...root.querySelectorAll('p')].reduce((sum, p) => sum + p.textContent.length, 0);
   const roots = [...document.querySelectorAll('article, main, [role="main"]')];
-  const root = roots.reduce((best, e) => (size(e) > size(best) ? e : best), document.createElement('div'));
+  const most = Math.max(0, ...roots.map(size));
+  // The innermost one, as <main> often has more around the article.
+  const root = roots.filter((e) => size(e) > most * 0.8).at(-1) || document.createElement('div');
   // Several articles next to each other are a list, such as a front page. But
   // comments can be articles too, below a post with the title of the page.
   const others = roots.filter((e) => !e.contains(root) && !root.contains(e) && size(e) > size(root) / 2);
@@ -71,7 +76,11 @@
   // also gives the menus, so then only if there is nothing better.
   const length = parts.reduce((sum, part) => sum + part.length, 0);
   const all = whole.innerText || '';
-  if (length < (found ? all.length / 4 : 200)) parts = [all];
+  if (length < (found ? all.length / 4 : 200)) {
+    const links = new Set([...document.links].map((e) => e.textContent.trim()));
+    const lines = all.split('\n').filter((line) => found || !links.has(line.trim())).join('\n');
+    parts = [lines.trim().length > 200 ? lines : all];
+  }
   const title = document.querySelector('h1');
   if (title && !parts.some((part) => part.split('\n').some((line) => line.trim() === clean(title)))) parts.unshift(clean(title));
   return result(found && size(root) > 500, parts);
