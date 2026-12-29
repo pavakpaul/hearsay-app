@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'gpu.dart';
 import 'model.dart';
 import 'pace.dart';
+import 'recordings.dart';
 import 'speech.dart';
 import 'text.dart';
 import 'voices.dart';
@@ -47,6 +48,7 @@ class ReadingStatus {
     this.paused = false,
     this.started = false,
     this.silent = false,
+    this.recording,
   });
 
   final String message;
@@ -56,6 +58,7 @@ class ReadingStatus {
   final bool paused;
   final bool started; // there is something to hear
   final bool silent; // only making an audio file
+  final Recording? recording; // it plays this, instead of reading a text
 }
 
 /// How far ahead to make speech, in seconds of listening. Making all of a long page at once would heat
@@ -65,6 +68,8 @@ const _stayAhead = 90.0;
 /// The GPU uses less battery but is slower, so it only takes over when this
 /// many seconds of speech are ready. Until then the CPU makes it.
 const _enoughForGpu = 12.0;
+
+const cantPlay = 'This recording can\'t be played. Was the file deleted?';
 
 const minSpeed = 0.5;
 const maxSpeed = 2.0;
@@ -161,6 +166,7 @@ class Reader extends BaseAudioHandler {
   var _started = false; // the player has something to play
   var _allMade = false;
   var _silent = false; // making an audio file without playing it
+  Recording? _recording; // what is playing, if it isn't being read
   var _saveAsked = false; // the reading is to be saved when it is all made
   Future<void>? _saving;
   _Made? _made; // the last speech that is complete, until the next reading
@@ -194,6 +200,7 @@ class Reader extends BaseAudioHandler {
     } catch (_) {
       // Nothing has been saved yet, or it can't be read.
     }
+    if (Gpu.instance == null) await _deleteGpuModel();
     final trying = await _tryingGpu();
     if (!trying.existsSync()) return;
     trying.deleteSync();
@@ -208,6 +215,18 @@ class Reader extends BaseAudioHandler {
     _show(
       'The app closed while it was starting the GPU, so "Save battery" is now off.',
     );
+  }
+
+  /// Older versions also downloaded it where it can't work.
+  static Future<void> _deleteGpuModel() async {
+    try {
+      final model = GpuModel.file(await getApplicationSupportDirectory());
+      for (final file in [model, File('${model.path}.partial')]) {
+        if (file.existsSync()) file.deleteSync();
+      }
+    } on FileSystemException {
+      // It only takes up space.
+    }
   }
 
   Future<void> saveSettings() async {
@@ -252,6 +271,7 @@ class Reader extends BaseAudioHandler {
       paused: _paused,
       started: _started,
       silent: _silent,
+      recording: _recording,
     );
   }
 
@@ -263,7 +283,10 @@ class Reader extends BaseAudioHandler {
     playbackState.add(
       PlaybackState(
         controls: [
-          if (!_silent) ...[
+          if (_recording != null) ...[
+            _rewindControl,
+            _paused ? MediaControl.play : MediaControl.pause,
+          ] else if (!_silent) ...[
             MediaControl.skipToPrevious,
             _paused ? MediaControl.play : MediaControl.pause,
             MediaControl.skipToNext,
@@ -271,6 +294,7 @@ class Reader extends BaseAudioHandler {
           ],
           MediaControl.stop,
         ],
+        systemActions: {if (_recording != null) MediaAction.seek},
         androidCompactActionIndices: _silent ? const [0] : const [0, 1, 2],
         processingState: !_busy
             ? AudioProcessingState.idle
@@ -288,10 +312,76 @@ class Reader extends BaseAudioHandler {
 
   Future<void> read(String text) => _start(text, silent: false);
 
+  /// Plays an audio file that was saved before, from where you stopped.
+  Future<void> playRecording(Recording recording) async {
+    final run = _newRun(busy: true);
+    _recording = recording;
+    saveStatus.value = null;
+    // Not the title, which is a part of the text: this is on the lock screen.
+    mediaItem.add(
+      MediaItem(
+        id: 'recording',
+        title: 'Playing a recording',
+        artist: 'Hearsay',
+        duration: recording.length,
+      ),
+    );
+    _show('Playing "${recording.title}".', results: '');
+    _publish();
+    final ended = _ended.future;
+    bool stopped() => run != _run;
+    Timer? timer;
+    // It doesn't wait for the reading before it, which may still have to finish
+    // making or unpacking something.
+    try {
+      await _player.stop();
+      final place = (await Recordings.places())[recording.id];
+      if (stopped()) return;
+      await _player.setAudioSource(
+        AudioSource.uri(Uri.parse(recording.uri)),
+        initialPosition: place,
+      );
+      if (stopped()) return;
+      _started = true;
+      _allMade = true;
+      _show(status.value.message);
+      _publish();
+      if (!_paused) unawaited(_player.play());
+      // Android may close the app without a warning.
+      timer = Timer.periodic(const Duration(seconds: 10), (_) => _keepPlace());
+      final finished = _player.playbackEventStream.firstWhere(
+        (event) => event.processingState == ProcessingState.completed,
+      );
+      await Future.any([finished, ended]);
+      if (!stopped()) await _end('Finished.');
+    } catch (error) {
+      await _fail(error, run);
+    } finally {
+      timer?.cancel();
+    }
+  }
+
+  /// Remembers where the recording is, to go on from there next time.
+  void _keepPlace() {
+    final recording = _recording;
+    final length = _player.duration;
+    if (recording == null || !_started || length == null) return;
+    unawaited(
+      Recordings.setPlace(recording.id, placeToKeep(_player.position, length)),
+    );
+  }
+
+  /// Where the recording is.
+  Stream<Duration> get position => _player.positionStream;
+  Duration? get length => _started ? _player.duration : null;
+
+  /// Whether an audio file would be lost if something else started now.
+  bool get making => _silent || _saveAsked || _saving != null;
+
   /// Makes an audio file of [text], or of what is being read now.
   Future<void> save(String text) async {
     if (_busy) {
-      if (_silent || _saveAsked || _saving != null) return;
+      if (_recording != null || making) return;
       _saveAsked = true;
       saveStatus.value = 'It will be saved when all parts are ready.';
       if (_allMade) _export();
@@ -330,6 +420,7 @@ class Reader extends BaseAudioHandler {
   /// Ends the reading that is going on. Nothing here may wait, so that two
   /// readings can't get the same number.
   int _newRun({required bool busy}) {
+    _keepPlace();
     _ended.complete();
     _ended = Completer();
     _busy = busy;
@@ -338,6 +429,7 @@ class Reader extends BaseAudioHandler {
     _started = false;
     _allMade = false;
     _silent = false;
+    _recording = null;
     _saveAsked = false;
     _made = null;
     if (_saving != null) unawaited(_files.invokeMethod('cancel'));
@@ -383,6 +475,7 @@ class Reader extends BaseAudioHandler {
     _interrupted = false;
     _show(status.value.message);
     _publish();
+    _keepPlace();
     await _player.pause();
   }
 
@@ -418,6 +511,8 @@ class Reader extends BaseAudioHandler {
   @override
   Future<void> skipToPrevious() async {
     if (!_started) return;
+    // Starting again would lose your place in a long recording.
+    if (_recording != null) return rewind();
     if (_player.position.inSeconds < 3 && _player.hasPrevious) {
       await _player.seekToPrevious();
     } else {
@@ -429,6 +524,9 @@ class Reader extends BaseAudioHandler {
   @override
   Future<void> rewind() async {
     if (!_started) return;
+    if (_recording != null) {
+      return seek(_player.position - const Duration(seconds: 5));
+    }
     final (part, second) = goBack(
       _seconds,
       part: _player.currentIndex ?? 0,
@@ -439,6 +537,14 @@ class Reader extends BaseAudioHandler {
       Duration(milliseconds: (second * 1000).round()),
       index: part,
     );
+  }
+
+  /// Moves through a recording.
+  @override
+  Future<void> seek(Duration position) async {
+    if (!_started || _recording == null) return;
+    await _player.seek(position.isNegative ? Duration.zero : position);
+    _keepPlace();
   }
 
   @override
@@ -457,6 +563,7 @@ class Reader extends BaseAudioHandler {
   Future<void> _fail(Object error, int run) async {
     if (run != _run || !_busy) return;
     await _end(switch (error) {
+      _ when _recording != null => cantPlay,
       SocketException() ||
       TlsException() ||
       TimeoutException() ||
@@ -505,7 +612,9 @@ class Reader extends BaseAudioHandler {
           'parts': parts,
           'name': fileName(text),
         });
-        if (name != null) message = 'Saved in Downloads as "$name".';
+        if (name != null) {
+          message = 'Saved as "$name", in the library and in Downloads.';
+        }
       } on PlatformException catch (error) {
         message = 'The audio could not be saved: ${error.message}';
       }

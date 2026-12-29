@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'gpu.dart';
 import 'help.dart';
+import 'library.dart';
 import 'model.dart';
 import 'player.dart';
 import 'reader.dart';
+import 'speed.dart';
 import 'text.dart';
 import 'voices.dart';
 
@@ -190,6 +192,17 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('Hearsay'),
         actions: [
+          if (_canSave)
+            IconButton(
+              icon: const Icon(Icons.library_music_outlined),
+              tooltip: 'Library',
+              onPressed: () {
+                _hideKeyboard();
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => LibraryPage(_reader)),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.help_outline),
             tooltip: 'Help',
@@ -263,31 +276,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 12),
-            ValueListenableBuilder(
-              valueListenable: _reader.speed,
-              builder: (context, speed, _) => MergeSemantics(
-                child: Row(
-                  children: [
-                    const Text('Speed'),
-                    Expanded(
-                      child: Slider(
-                        min: minSpeed,
-                        max: maxSpeed,
-                        divisions: 15, // steps of 0.1
-                        value: speed,
-                        semanticFormatterCallback: (speed) =>
-                            '${speed.toStringAsFixed(1)} times',
-                        onChanged: _reader.setSpeed,
-                        onChangeEnd: (_) => _reader.saveSettings(),
-                      ),
-                    ),
-                    ExcludeSemantics(
-                      child: Text('${speed.toStringAsFixed(1)}×'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            SpeedSlider(_reader),
             if (_canSave)
               ValueListenableBuilder(
                 valueListenable: _reader.saveStatus,
@@ -295,7 +284,9 @@ class _HomePageState extends State<HomePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     TextButton.icon(
-                      onPressed: status.silent ? null : _save,
+                      onPressed: status.silent || status.recording != null
+                          ? null
+                          : _save,
                       icon: const Icon(Icons.download),
                       label: const Text('Save audio'),
                     ),

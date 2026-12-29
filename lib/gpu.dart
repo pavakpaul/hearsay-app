@@ -23,13 +23,19 @@ class Gpu {
             'hearsay_gpu_message',
           );
 
-  /// Null if the app was built without support for the GPU.
+  /// Null if the app was built without support for the GPU, or if the phone's
+  /// GPU can't run the model.
   static final Gpu? instance = _open();
 
   static Gpu? _open() {
     if (!Platform.isAndroid && !Platform.isLinux) return null;
     try {
-      return Gpu._(DynamicLibrary.open('libonnxruntime.so'));
+      final library = DynamicLibrary.open('libonnxruntime.so');
+      final supported = library
+          .lookupFunction<Int32 Function(), int Function()>(
+            'hearsay_gpu_supported',
+          );
+      return supported() == 0 ? null : Gpu._(library);
     } on ArgumentError {
       return null;
     }

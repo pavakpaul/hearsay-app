@@ -18,6 +18,11 @@
 
 #include "onnxruntime_c_api.h"
 
+#ifdef __ANDROID__
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#endif
+
 #ifndef HEARSAY_RUNTIME
 #define HEARSAY_RUNTIME "libonnxruntime_webgpu.so"
 #endif
@@ -171,6 +176,56 @@ void Load() {
   api->Run = Run;
 }
 
+#ifdef __ANDROID__
+/// Whether a GPU can keep 16-bit numbers in memory, which the model needs. It
+/// asks for the same as Dawn, which otherwise fails at the first step.
+bool HasHalfPrecision() {
+  void* library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+  if (!library) return false;
+  auto find = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
+  if (!find) return false;
+  auto create = reinterpret_cast<PFN_vkCreateInstance>(find(nullptr, "vkCreateInstance"));
+  if (!create) return false;
+  VkApplicationInfo app = {};
+  app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  app.apiVersion = VK_API_VERSION_1_1;
+  VkInstanceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  info.pApplicationInfo = &app;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (create(&info, nullptr, &instance) != VK_SUCCESS) return false;
+  auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(find(instance, "vkDestroyInstance"));
+  auto list = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(find(instance, "vkEnumeratePhysicalDevices"));
+  auto about =
+      reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(find(instance, "vkGetPhysicalDeviceProperties"));
+  auto ask = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(find(instance, "vkGetPhysicalDeviceFeatures2"));
+  bool found = false;
+  VkPhysicalDevice gpus[4];
+  uint32_t count = 4;
+  if (list && about && ask && list(instance, &count, gpus) >= 0) {
+    for (uint32_t i = 0; i < count; i++) {
+      VkPhysicalDeviceProperties properties;
+      about(gpus[i], &properties);
+      if (properties.apiVersion < VK_API_VERSION_1_1) continue;
+      VkPhysicalDeviceShaderFloat16Int8Features numbers = {};
+      numbers.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+      VkPhysicalDevice16BitStorageFeatures storage = {};
+      storage.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+      storage.pNext = &numbers;
+      VkPhysicalDeviceFeatures2 features = {};
+      features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+      features.pNext = &storage;
+      ask(gpus[i], &features);
+      found |= numbers.shaderFloat16 && storage.storageBuffer16BitAccess && storage.uniformAndStorageBuffer16BitAccess;
+    }
+  }
+  if (destroy) destroy(instance, nullptr);
+  return found;
+}
+#else
+bool HasHalfPrecision() { return true; }  // tool/gpu_check.dart finds out
+#endif
+
 }  // namespace
 
 extern "C" {
@@ -178,6 +233,12 @@ extern "C" {
 const OrtApiBase* ORT_API_CALL OrtGetApiBase() noexcept {
   std::call_once(loaded, Load);
   return &base;
+}
+
+/// Whether this phone's GPU can run the model.
+int32_t hearsay_gpu_supported() {
+  static const bool supported = HasHalfPrecision();
+  return supported;
 }
 
 /// Whether models that this thread opens from now on run on the GPU.

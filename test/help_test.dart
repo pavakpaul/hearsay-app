@@ -11,7 +11,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     await tester.pumpWidget(const MaterialApp(home: HelpPage(canSave: true)));
     expect(find.text('Listen to a web page'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Keep the audio'), 300);
+    await tester.scrollUntilVisible(find.text('Listen later'), 300);
     await tester.scrollUntilVisible(find.text('What leaves your phone'), 300);
   });
 }

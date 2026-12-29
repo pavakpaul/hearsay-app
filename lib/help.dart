@@ -58,13 +58,15 @@ class HelpPage extends StatelessWidget {
           if (canSave)
             const _Topic(
               Icons.download,
-              'Keep the audio',
+              'Listen later',
               [],
               after:
                   'Tap Save audio to make an audio file of the text in the '
-                  'box, or of what you are listening to. It appears in the '
-                  'Downloads folder of your phone, at normal speed. A long '
-                  'text takes a while, and you can use other apps meanwhile.',
+                  'box, or of what you are listening to. A long text takes a '
+                  'while, and you can use other apps meanwhile. Then open the '
+                  'library at the top of the first screen to listen to it. It '
+                  'remembers where you stopped. The files are also in the '
+                  'Downloads folder of your phone.',
             ),
           const _Topic(
             Icons.lock_outline,

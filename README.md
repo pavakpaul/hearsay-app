@@ -2,7 +2,7 @@
 
 **Private text to speech.** Hearsay reads web pages, posts and any text aloud with a natural voice, [Kokoro](https://github.com/hexgrad/kokoro), that runs on your phone. What you listen to is not sent to a speech service. The companion of the [Hearsay browser extension](https://github.com/pavakpaul/hearsay).
 
-**This is an early version.** It has only been tested on a Xiaomi 15 Ultra.
+**This is an early version.** It has only been tested on a Xiaomi 15 Ultra and an Honor tablet.
 
 ## Privacy
 
@@ -29,11 +29,11 @@ Download the `.apk` file from the [latest release](https://github.com/pavakpaul/
 
 It reads **English** (US and UK), **Chinese**, **French**, **Hindi**, **Italian**, **Japanese**, **Brazilian Portuguese** and **Spanish**. Choose the language of the text under the voice settings; Hearsay doesn't detect it. English sounds best, as Kokoro learned from much less speech in the others.
 
-**Save audio** makes an `.m4a` file in the Downloads folder instead (Android 10 or later).
+**Save audio** makes a recording to listen to later (Android 10 or later). That suits long texts, above all on slower phones. The **library** at the top of the screen plays your recordings and remembers where you stopped. They are `.m4a` files in the Downloads folder, so other apps can play them too. After you reinstall Hearsay, the files are still there, but Android no longer shows them to the library.
 
 Reading goes on with the screen off or in another app. Pause, skip, go back 5 seconds and stop on the lock screen or with headset buttons.
 
-The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly.
+The voice model is downloaded once from GitHub: 349 MB for the full one, or 132 MB for the compact one. **Save battery** makes speech on the GPU, which used about 37% less battery than the CPU in our test. It needs another 163 MB, and the phone may stutter slightly. Hearsay only offers it if the GPU supports 16-bit storage in Vulkan.
 
 ## Build
 
@@ -76,8 +76,9 @@ The tags `gpu-model-*` and `gpu-runtime-*` publish what the GPU needs. See `tool
 | `lib/model.dart` | Downloading and checking the voice model |
 | `lib/reader.dart`, `assets/extract.js` | Taking the main text from a page |
 | `lib/text.dart` | Splitting text into parts |
+| `lib/library.dart`, `lib/recordings.dart` | The library, and the saved audio files |
 | `lib/help.dart` | The help page |
-| `android/app/src/main/kotlin` | The share and text selection menus, and saving audio files |
+| `android/app/src/main/kotlin` | The share and text selection menus, and saving and finding audio files |
 
 ### iOS and Linux
 

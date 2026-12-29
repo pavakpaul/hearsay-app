@@ -28,6 +28,7 @@ Add changes that people will notice to `CHANGELOG.md`, under the next version.
 
 ## Testing on a phone
 
+- An Adreno 610 has no 16-bit storage, so "Save battery" is hidden there. `hearsay_gpu_supported` in `runtime.cc` asks for the same features as Dawn.
 - An app signed on your computer can't update one from GitHub, or the other way round. Uninstalling also removes the downloaded models.
 - Xiaomi's Android lets media apps play at the same time and doesn't tell them. To test an interruption, use sound of another kind, such as a call.
 - Some phones only brighten a dimmed screen on the first tap. A tap from `adb` that seems to be ignored may be that.

@@ -2,7 +2,7 @@ Share a post, a page or text with Hearsay, and it reads it aloud. Speech is made
 
 **To install:** download the `.apk` file below on your phone and open it. Android asks you to allow installing apps from your browser. It needs Android 9 or later and a 64-bit ARM processor, which nearly all phones have.
 
-The first time you read something, Hearsay downloads the voice (349 MB, or 132 MB for the compact one). **Save battery** makes speech on the GPU, and downloads another 163 MB. It has only been tested on a Xiaomi 15 Ultra. If the GPU doesn't work on your phone, the CPU takes over.
+The first time you read something, Hearsay downloads the voice (349 MB, or 132 MB for the compact one). **Save battery** makes speech on the GPU, and downloads another 163 MB. Hearsay only offers it if your phone's GPU can run it. It has only been tested on a Xiaomi 15 Ultra.
 
 This is an early version. It reads English, Chinese, French, Hindi, Italian, Japanese, Brazilian Portuguese and Spanish. Something wrong? [Open an issue](https://github.com/pavakpaul/hearsay-app/issues) with your phone model and what happened.
 

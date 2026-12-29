@@ -1,11 +1,13 @@
 package io.github.pavakpaul.hearsay
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -21,7 +23,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-/** Joins the parts of the speech into one audio file in the Downloads folder. */
+/** Joins the parts of the speech into one audio file in the Downloads folder, and finds these files again. */
 class AudioSaver(private val context: Context) : MethodChannel.MethodCallHandler {
     /** Each save has its own, so that a new one can't revive one that was cancelled. */
     private var cancelled = AtomicBoolean()
@@ -38,18 +40,61 @@ class AudioSaver(private val context: Context) : MethodChannel.MethodCallHandler
                 val cancelled = AtomicBoolean().also { this.cancelled = it }
                 val parts = call.argument<List<String>>("parts")!!
                 val name = call.argument<String>("name")!!
-                thread(name = "Saving audio") {
-                    val answer = runCatching { save(parts, name, cancelled) }
-                    Handler(Looper.getMainLooper()).post {
-                        answer.fold(
-                            { result.success(it) },
-                            { result.error("save", it.message ?: it.javaClass.simpleName, null) },
-                        )
-                    }
+                answer(result) { save(parts, name, cancelled) }
+            }
+            "list" -> answer(result) { list() }
+            "delete" -> {
+                val file = Uri.parse(call.argument<String>("uri")!!)
+                answer(result) {
+                    context.contentResolver.delete(file, null, null)
+                    null
                 }
             }
             else -> result.notImplemented()
         }
+    }
+
+    /** Does the work on its own thread. */
+    private fun answer(result: MethodChannel.Result, work: () -> Any?) {
+        thread(name = "Audio files") {
+            val answer = runCatching(work)
+            Handler(Looper.getMainLooper()).post {
+                answer.fold(
+                    { result.success(it) },
+                    { result.error("files", it.message ?: it.javaClass.simpleName, null) },
+                )
+            }
+        }
+    }
+
+    /** The files that this app has saved, the newest first. Without a permission, Android only shows an app its own. */
+    private fun list(): List<Map<String, Any>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val all = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.DURATION,
+        )
+        val own = "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+        val order = "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC"
+        return context.contentResolver.query(all, columns, own, arrayOf(context.packageName), order)?.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val id = it.getLong(0)
+                    add(
+                        mapOf(
+                            "id" to id,
+                            "uri" to ContentUris.withAppendedId(all, id).toString(),
+                            "name" to (it.getString(1) ?: ""),
+                            "saved" to it.getLong(2),
+                            "length" to it.getLong(3), // 0 if it isn't known
+                        ),
+                    )
+                }
+            }
+        } ?: emptyList()
     }
 
     /** Returns the name of the file, or null if it was cancelled. */
