@@ -188,6 +188,14 @@ void main() {
     expect(fileName('字' * 200), '字' * 30);
   });
 
+  test('cleans a typed name', () {
+    expect(typedName('  Chapter 1.5: "Home"?  '), 'Chapter 1.5 Home');
+    expect(typedName('../.hidden/file'), 'hidden file');
+    expect(typedName(' / .. '), null);
+    expect(typedName('Mum\'s story 😀'), 'Mum\'s story 😀');
+    expect(typedName('字' * 200), '字' * 66);
+  });
+
   test('cuts text that takes long to say into smaller parts', () {
     // Counted with eSpeak NG: at most about 13 sounds for a digit and 27 for a
     // foreign letter. 510 sounds or more in a part can close the app.

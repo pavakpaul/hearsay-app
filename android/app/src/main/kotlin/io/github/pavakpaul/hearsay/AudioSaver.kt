@@ -43,6 +43,11 @@ class AudioSaver(private val context: Context) : MethodChannel.MethodCallHandler
                 answer(result) { save(parts, name, cancelled) }
             }
             "list" -> answer(result) { list() }
+            "rename" -> {
+                val file = Uri.parse(call.argument<String>("uri")!!)
+                val name = call.argument<String>("name")!!
+                answer(result) { rename(file, name) }
+            }
             "delete" -> {
                 val file = Uri.parse(call.argument<String>("uri")!!)
                 answer(result) {
@@ -95,6 +100,16 @@ class AudioSaver(private val context: Context) : MethodChannel.MethodCallHandler
                 }
             }
         } ?: emptyList()
+    }
+
+    /** Returns the new name. Android adds a number if another file has it. */
+    private fun rename(file: Uri, name: String): String {
+        val files = context.contentResolver
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.m4a") }
+        if (files.update(file, values, null, null) == 0) throw IOException("The file is gone")
+        return files.query(file, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "$name.m4a"
     }
 
     /** Returns the name of the file, or null if it was cancelled. */

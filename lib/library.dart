@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'player.dart';
 import 'recordings.dart';
 import 'speed.dart';
+import 'text.dart';
 
 /// Plays the audio files that this app has saved.
 class LibraryPage extends StatefulWidget {
@@ -54,6 +55,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _find() async {
+    if (!mounted) return;
     try {
       final all = await Recordings.list();
       final places = Map.of(await Recordings.places());
@@ -93,6 +95,58 @@ class _LibraryPageState extends State<LibraryPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _rename(Recording recording) async {
+    final typed = await showDialog<String>(
+      context: context,
+      builder: (_) => _NameDialog(recording.title),
+    );
+    final name = typed == null ? null : typedName(typed);
+    if (name == null || name == recording.title) return;
+    try {
+      _reader.renamed(await Recordings.rename(recording, name));
+    } on PlatformException catch (error) {
+      _tell('It could not be renamed: ${error.message}');
+    }
+    await _find();
+  }
+
+  /// Hides it at once. The file stays until it is too late to undo, or for good
+  /// if the app closes before that.
+  Future<void> _swipe(Recording recording) async {
+    Recordings.leaving.add(recording.id);
+    setState(() => _all = [..._all!]..remove(recording));
+    if (_reader.listening.value?.recording.id == recording.id) {
+      await _reader.stopRecording();
+    }
+    if (!mounted) return;
+    final messages = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final reason = await messages
+        .showSnackBar(
+          SnackBar(
+            content: Text(
+              'Deleted "${recording.title}".',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            duration: const Duration(seconds: 6),
+            persist: false,
+            action: SnackBarAction(label: 'Undo', onPressed: () {}),
+          ),
+        )
+        .closed;
+    if (reason != SnackBarClosedReason.action) await _remove(recording);
+    Recordings.leaving.remove(recording.id);
+    await _find();
+  }
+
+  Future<void> _remove(Recording recording) async {
+    try {
+      await Recordings.delete(recording);
+    } on PlatformException catch (error) {
+      _tell('It could not be deleted: ${error.message}');
+    }
+  }
+
   Future<void> _delete(Recording recording) async {
     if (!await ask(
       context,
@@ -105,11 +159,7 @@ class _LibraryPageState extends State<LibraryPage> {
     if (_reader.listening.value?.recording.id == recording.id) {
       await _reader.stopRecording();
     }
-    try {
-      await Recordings.delete(recording);
-    } on PlatformException catch (error) {
-      _tell('It could not be deleted: ${error.message}');
-    }
+    await _remove(recording);
     await _find();
   }
 
@@ -209,27 +259,42 @@ class _LibraryPageState extends State<LibraryPage> {
         final recording = found[i];
         final current = now?.recording.id == recording.id;
         final playing = current && !now!.paused;
-        return ListTile(
-          selected: current,
-          leading: Icon(
-            playing ? Icons.pause : Icons.play_arrow,
-            semanticLabel: playing ? 'Pause' : 'Play',
+        final colors = Theme.of(context).colorScheme;
+        return Dismissible(
+          key: ValueKey(recording.id),
+          direction: DismissDirection.endToStart,
+          background: Container(
+            color: colors.errorContainer,
+            alignment: AlignmentDirectional.centerEnd,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Icon(Icons.delete_outline, color: colors.onErrorContainer),
           ),
-          title: Text(
-            recording.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          onDismissed: (_) => _swipe(recording),
+          child: ListTile(
+            selected: current,
+            leading: Icon(
+              playing ? Icons.pause : Icons.play_arrow,
+              semanticLabel: playing ? 'Pause' : 'Play',
+            ),
+            title: Text(
+              recording.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(_about(recording, current: current)),
+            trailing: PopupMenuButton<Future<void> Function(Recording)>(
+              tooltip: 'More',
+              onSelected: (action) => action(recording),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: _rename, child: const Text('Rename')),
+                PopupMenuItem(value: _delete, child: const Text('Delete')),
+              ],
+            ),
+            onTap: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              _play(recording);
+            },
           ),
-          subtitle: Text(_about(recording, current: current)),
-          trailing: IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Delete',
-            onPressed: () => _delete(recording),
-          ),
-          onTap: () {
-            FocusManager.instance.primaryFocus?.unfocus();
-            _play(recording);
-          },
         );
       },
     );
@@ -245,6 +310,53 @@ class _LibraryPageState extends State<LibraryPage> {
             : '${clock(recording.length - place)} left',
     ].join(' · ');
   }
+}
+
+class _NameDialog extends StatefulWidget {
+  const _NameDialog(this.name);
+  final String name;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final _name = TextEditingController(
+    text: widget.name,
+  )..selection = TextSelection(baseOffset: 0, extentOffset: widget.name.length);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.of(context).pop(_name.text);
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Rename'),
+    content: TextField(
+      controller: _name,
+      autofocus: true,
+      textCapitalization: TextCapitalization.sentences,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => _done(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      ListenableBuilder(
+        listenable: _name,
+        builder: (context, _) => TextButton(
+          onPressed: typedName(_name.text) == null ? null : _done,
+          child: const Text('Rename'),
+        ),
+      ),
+    ],
+  );
 }
 
 /// Shows where the recording is, and moves through it.

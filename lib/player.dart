@@ -414,6 +414,13 @@ class Reader extends BaseAudioHandler {
     }
   }
 
+  /// Shows the new name if it is the one that plays.
+  void renamed(Recording recording) {
+    if (_recording?.id != recording.id) return;
+    _recording = recording;
+    _refresh();
+  }
+
   /// Nothing here may wait, as with [_newRun].
   void _endRecording() {
     if (_recording == null) return;

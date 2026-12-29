@@ -64,6 +64,12 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('hearsay/save'),
         (call) async {
+          if (call.method == 'rename') {
+            final {'uri': uri, 'name': name} = call.arguments as Map;
+            files.firstWhere((file) => file['uri'] == uri)['name'] =
+                '$name.m4a';
+            return '$name.m4a';
+          }
           if (call.method == 'delete') {
             files.removeWhere(
               (file) => file['uri'] == (call.arguments as Map)['uri'],
@@ -107,6 +113,61 @@ void main() {
       expect(find.text('A river'), findsOneWidget);
     });
 
+    testWidgets('renames', (tester) async {
+      files = [
+        {'id': 1, 'uri': '1', 'name': 'Old.m4a', 'saved': 0, 'length': 9000},
+      ];
+      await open(tester);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename'));
+      await tester.pumpAndSettle();
+      final box = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(box, 'New: name');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(files.single['name'], 'New name.m4a');
+      expect(find.text('New name'), findsOneWidget);
+    });
+
+    testWidgets('deletes with a swipe, unless undone', (tester) async {
+      files = [
+        for (final (i, name) in ['A river.m4a', 'A mill.m4a'].indexed)
+          {'id': i, 'uri': '$i', 'name': name, 'saved': 0, 'length': 9000},
+      ];
+      await open(tester);
+      Future<void> settle() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await tester.drag(find.text('A river'), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('A river'), findsNothing);
+      expect(files, hasLength(2));
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      await settle();
+      expect(find.text('A river'), findsOneWidget);
+      expect(files, hasLength(2));
+
+      await tester.drag(find.text('A river'), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      await settle();
+      expect(files.single['name'], 'A mill.m4a');
+      expect(Recordings.leaving, isEmpty);
+    });
+
     testWidgets('lists recordings and asks before deleting', (tester) async {
       files = [
         {
@@ -121,12 +182,16 @@ void main() {
       final title = find.text('A long story about a river and a mill (1)');
       expect(title, findsOneWidget);
       expect(find.textContaining('1:04:05'), findsOneWidget);
-      await tester.tap(find.byTooltip('Delete'));
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(files, hasLength(1));
-      await tester.tap(find.byTooltip('Delete'));
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.runAsync(

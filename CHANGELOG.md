@@ -5,7 +5,7 @@ What changed for people who use the app. GitHub puts the part for each version i
 ## 0.2.0
 
 - New languages: Chinese, French, Hindi, Italian, Japanese, Brazilian Portuguese and Spanish, and British voices for English. Choose the language next to the voice. They need no new download.
-- A **library** plays the audio that you saved, and goes on where you stopped. Make the audio of a long text first, and listen to it later without waiting. You can search the library, skip between recordings, and listen to one while the next is being made.
+- A **library** plays the audio that you saved, and goes on where you stopped. Make the audio of a long text first, and listen to it later without waiting. You can search the library, rename recordings, swipe them away, skip between recordings, and listen to one while the next is being made.
 - **Save battery** is no longer offered where the GPU can't run it. Before, it downloaded 163 MB for nothing.
 
 ## 0.1.2

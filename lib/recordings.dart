@@ -19,6 +19,9 @@ typedef Recording = ({
 abstract final class Recordings {
   static const _files = MethodChannel('hearsay/save');
 
+  /// Recordings that were swiped away, and can still be brought back.
+  static final leaving = <int>{};
+
   /// The newest first.
   static Future<List<Recording>> list() async {
     final found = await _files.invokeListMethod<Map<Object?, Object?>>('list');
@@ -34,7 +37,22 @@ abstract final class Recordings {
           length: Duration(milliseconds: file['length']! as int),
         ),
     ];
-    return all;
+    return all.where((file) => !leaving.contains(file.id)).toList();
+  }
+
+  /// Returns it with its new name, which can have a number added.
+  static Future<Recording> rename(Recording recording, String name) async {
+    final file = await _files.invokeMethod<String>('rename', {
+      'uri': recording.uri,
+      'name': name,
+    });
+    return (
+      id: recording.id,
+      uri: recording.uri,
+      title: p.basenameWithoutExtension(file ?? name),
+      saved: recording.saved,
+      length: recording.length,
+    );
   }
 
   static Future<void> delete(Recording recording) async {

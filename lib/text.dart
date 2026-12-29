@@ -1,6 +1,7 @@
 /// Splits text into chunks that are quick to turn into speech one at a time.
 library;
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'voices.dart';
@@ -203,6 +204,21 @@ String fileName(String text) {
   return space > 20
       ? words.substring(0, space)
       : String.fromCharCodes(words.runes.take(30));
+}
+
+/// What someone typed as a name, without what a file name can't have. Null if
+/// nothing is left.
+String? typedName(String typed) {
+  var name = typed
+      .replaceAll(RegExp(r'[\x00-\x1F\x7F/\\:*?"<>|]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceFirst(RegExp(r'^[ .]+'), '') // a dot would hide the file
+      .trim();
+  // Android allows 255 bytes, with the ending and maybe a number.
+  while (utf8.encode(name).length > 200) {
+    name = String.fromCharCodes(name.runes.take(name.runes.length - 1)).trim();
+  }
+  return name.isEmpty ? null : name;
 }
 
 /// The first web address in shared text, such as "Post title https://...".
