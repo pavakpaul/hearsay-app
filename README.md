@@ -29,7 +29,7 @@ Download the `.apk` file from the [latest release](https://github.com/pavakpaul/
 
 It reads **English** (US and UK), **Chinese**, **French**, **Hindi**, **Italian**, **Japanese**, **Brazilian Portuguese** and **Spanish**. Choose the language of the text under the voice settings; Hearsay doesn't detect it. English sounds best, as Kokoro learned from much less speech in the others.
 
-**Save audio** makes a recording to listen to later (Android 10 or later). That suits long texts, above all on slower phones. The **library** at the top of the screen plays your recordings and remembers where you stopped. They are `.m4a` files in the Downloads folder, so other apps can play them too. After you reinstall Hearsay, the files are still there, but Android no longer shows them to the library.
+**Save audio** makes a recording to listen to later (Android 10 or later). That suits long texts, above all on slower phones. The **library** at the top of the screen plays your recordings and remembers where you stopped, also while the next one is being made. They are `.m4a` files in the Downloads folder, so other apps can play them too. After you reinstall Hearsay, the files are still there, but Android no longer shows them to the library.
 
 Reading goes on with the screen off or in another app. Pause, skip, go back 5 seconds and stop on the lock screen or with headset buttons.
 

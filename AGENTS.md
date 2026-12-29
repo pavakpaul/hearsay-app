@@ -25,6 +25,7 @@ Add changes that people will notice to `CHANGELOG.md`, under the next version.
 - **Parts of the text are made ahead, up to a limit,** so that a long page doesn't heat the phone. `lib/pace.dart` decides when speech can start without a pause later.
 - **Interruptions are handled in `lib/player.dart`,** not by `just_audio`. During a call the app tells Android that it still plays, because Android may refuse to let it start again from the background. A real pause gives up the foreground service and the wake lock.
 - **The app needs its foreground service** to go on with the screen off, and `SelectionActivity` has to stay invisible, so that people stay in the app they were in.
+- **A recording can play while an audio file is being made.** `Reader` has one run for reading or making, and a separate `_recording`. The player belongs to the recording if there is one. When it is paused, Android is still told that something plays, or it could put the app to sleep before the file is ready.
 
 ## Testing on a phone
 

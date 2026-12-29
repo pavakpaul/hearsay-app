@@ -23,6 +23,7 @@ class _LibraryPageState extends State<LibraryPage> {
   var _places = const <int, Duration>{};
   String? _problem;
   int? _playing;
+  final _search = TextEditingController();
   late final _life = AppLifecycleListener(onResume: _find);
 
   @override
@@ -30,8 +31,8 @@ class _LibraryPageState extends State<LibraryPage> {
     super.initState();
     _life; // starts listening
     _reader.saveStatus.addListener(_find);
-    _reader.status.addListener(_changed);
-    _playing = _reader.status.value.recording?.id;
+    _reader.listening.addListener(_changed);
+    _playing = _reader.listening.value?.recording.id;
     _find();
   }
 
@@ -39,13 +40,14 @@ class _LibraryPageState extends State<LibraryPage> {
   void dispose() {
     _life.dispose();
     _reader.saveStatus.removeListener(_find);
-    _reader.status.removeListener(_changed);
+    _reader.listening.removeListener(_changed);
+    _search.dispose();
     super.dispose();
   }
 
   /// Another recording plays, or none: the list shows where the last one ended.
   void _changed() {
-    final playing = _reader.status.value.recording?.id;
+    final playing = _reader.listening.value?.recording.id;
     if (playing == _playing) return;
     _playing = playing;
     _find();
@@ -66,42 +68,23 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
-  Future<bool> _ask(String title, String text, String yes) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: Text(text),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(yes),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-
   Future<void> _play(Recording recording) async {
-    final status = _reader.status.value;
-    if (status.recording?.id == recording.id) {
-      return status.paused ? _reader.play() : _reader.pause();
+    final now = _reader.listening.value;
+    if (now?.recording.id == recording.id) {
+      return now!.paused ? _reader.play() : _reader.pause();
     }
+    // An audio file that is only being made goes on.
     if (_reader.making &&
-        !await _ask(
-          'Stop making the audio file?',
-          'Hearsay can\'t play a recording while it makes another one. '
-              'What it has made so far would be lost.',
+        !_reader.status.value.silent &&
+        !await ask(
+          context,
+          'Stop reading aloud?',
+          'What Hearsay reads now is also being saved, and would be lost.',
           'Stop and play',
         )) {
       return;
     }
-    await _reader.playRecording(recording); // until it ends
-    if (_reader.status.value.message == cantPlay) _tell(cantPlay);
+    await _reader.playRecording(recording);
   }
 
   void _tell(String message) {
@@ -111,15 +94,16 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _delete(Recording recording) async {
-    if (!await _ask(
+    if (!await ask(
+      context,
       'Delete this recording?',
       '"${recording.title}" is also removed from the Downloads folder.',
       'Delete',
     )) {
       return;
     }
-    if (_reader.status.value.recording?.id == recording.id) {
-      await _reader.stop();
+    if (_reader.listening.value?.recording.id == recording.id) {
+      await _reader.stopRecording();
     }
     try {
       await Recordings.delete(recording);
@@ -130,35 +114,88 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: _reader.status,
-    builder: (context, status, _) => Scaffold(
+  Widget build(BuildContext context) {
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Scaffold(
       appBar: AppBar(title: const Text('Library')),
       body: SafeArea(
-        child: Column(
-          children: [
-            if (status.silent) ...[
-              ListTile(title: Text(status.message)),
-              LinearProgressIndicator(value: status.progress),
+        child: ValueListenableBuilder(
+          valueListenable: _reader.listening,
+          builder: (context, now, _) => Column(
+            children: [
+              ValueListenableBuilder(
+                valueListenable: _reader.status,
+                builder: (context, status, _) => status.silent
+                    ? Column(
+                        children: [
+                          ListTile(title: Text(status.message)),
+                          LinearProgressIndicator(value: status.progress),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              if (_all case final all? when all.isNotEmpty) _searchBox(),
+              Expanded(child: _list(now)),
+              // The keyboard leaves no room for it on a small screen.
+              if (now != null && !typing)
+                _Controls(
+                  _reader,
+                  now,
+                  key: ValueKey(now.recording.id),
+                  first: _isLast(now.recording, -1),
+                  last: _isLast(now.recording, 1),
+                ),
             ],
-            Expanded(child: _list(status)),
-            if (status.recording case final recording?)
-              _Controls(_reader, status, recording),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  bool _isLast(Recording recording, int by) =>
+      neighbour(_all ?? const [], recording.id, by) == null;
+
+  Widget _searchBox() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+    child: TextField(
+      controller: _search,
+      textInputAction: TextInputAction.search,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        border: const OutlineInputBorder(),
+        isDense: true,
+        hintText: 'Search',
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.clear),
+                tooltip: 'Clear the search',
+                onPressed: () => setState(_search.clear),
+              ),
       ),
     ),
   );
 
-  Widget _list(ReadingStatus status) {
+  Widget _list(Listening? now) {
     final all = _all;
-    if (_problem != null || all != null && all.isEmpty) {
+    final search = _search.text.trim();
+    final found = [
+      for (final recording in all ?? const <Recording>[])
+        if (isFound(recording.title, search)) recording,
+    ];
+    if (_problem == null && all == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_problem != null || found.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
           Text(
             _problem != null
                 ? 'The recordings can\'t be shown: $_problem'
+                : all!.isNotEmpty
+                ? 'No recording has "$search" in its name.'
                 : 'Nothing here yet.\n\n'
                       'Paste a text or link on the first screen and tap Save '
                       'audio. When it is ready, you can listen to it here.',
@@ -166,13 +203,12 @@ class _LibraryPageState extends State<LibraryPage> {
         ],
       );
     }
-    if (all == null) return const Center(child: CircularProgressIndicator());
     return ListView.builder(
-      itemCount: all.length,
+      itemCount: found.length,
       itemBuilder: (context, i) {
-        final recording = all[i];
-        final current = status.recording?.id == recording.id;
-        final playing = current && !status.paused;
+        final recording = found[i];
+        final current = now?.recording.id == recording.id;
+        final playing = current && !now!.paused;
         return ListTile(
           selected: current,
           leading: Icon(
@@ -190,7 +226,10 @@ class _LibraryPageState extends State<LibraryPage> {
             tooltip: 'Delete',
             onPressed: () => _delete(recording),
           ),
-          onTap: () => _play(recording),
+          onTap: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            _play(recording);
+          },
         );
       },
     );
@@ -210,10 +249,16 @@ class _LibraryPageState extends State<LibraryPage> {
 
 /// Shows where the recording is, and moves through it.
 class _Controls extends StatefulWidget {
-  const _Controls(this.reader, this.status, this.recording);
+  const _Controls(
+    this.reader,
+    this.now, {
+    required this.first,
+    required this.last,
+    super.key,
+  });
   final Reader reader;
-  final ReadingStatus status;
-  final Recording recording;
+  final Listening now;
+  final bool first, last; // in the library
 
   @override
   State<_Controls> createState() => _ControlsState();
@@ -225,7 +270,7 @@ class _ControlsState extends State<_Controls> {
   @override
   Widget build(BuildContext context) {
     final reader = widget.reader;
-    final status = widget.status;
+    final (:recording, :paused, :started) = widget.now;
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: Padding(
@@ -234,7 +279,7 @@ class _ControlsState extends State<_Controls> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              widget.recording.title,
+              recording.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleSmall,
@@ -242,11 +287,11 @@ class _ControlsState extends State<_Controls> {
             StreamBuilder(
               stream: reader.position,
               builder: (context, position) {
-                final length = reader.length ?? widget.recording.length;
+                final length = reader.length ?? recording.length;
                 final end = length.inMilliseconds.toDouble();
                 final now =
                     _dragged ??
-                    (status.started ? position.data : null)?.inMilliseconds
+                    (started ? position.data : null)?.inMilliseconds
                         .toDouble() ??
                     0;
                 final at = now.clamp(0.0, end);
@@ -260,7 +305,7 @@ class _ControlsState extends State<_Controls> {
                         max: end,
                         value: at,
                         semanticFormatterCallback: shown,
-                        onChanged: status.started && end > 0
+                        onChanged: started && end > 0
                             ? (to) => setState(() => _dragged = to)
                             : null,
                         onChangeEnd: (to) async {
@@ -276,23 +321,33 @@ class _ControlsState extends State<_Controls> {
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 16,
+              spacing: 8,
               children: [
+                IconButton(
+                  icon: const Icon(Icons.skip_previous),
+                  tooltip: 'Previous',
+                  onPressed: widget.first ? null : reader.skipToPrevious,
+                ),
                 IconButton(
                   icon: const Icon(Icons.replay_5),
                   tooltip: 'Back 5 seconds',
-                  onPressed: status.started ? reader.rewind : null,
+                  onPressed: started ? reader.rewind : null,
                 ),
                 IconButton.filled(
                   iconSize: 32,
-                  icon: Icon(status.paused ? Icons.play_arrow : Icons.pause),
-                  tooltip: status.paused ? 'Resume' : 'Pause',
-                  onPressed: status.paused ? reader.play : reader.pause,
+                  icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+                  tooltip: paused ? 'Resume' : 'Pause',
+                  onPressed: paused ? reader.play : reader.pause,
                 ),
                 IconButton(
                   icon: const Icon(Icons.stop),
                   tooltip: 'Stop',
-                  onPressed: reader.stop,
+                  onPressed: reader.stopRecording,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.skip_next),
+                  tooltip: 'Next',
+                  onPressed: widget.last ? null : reader.skipToNext,
                 ),
               ],
             ),
@@ -303,3 +358,74 @@ class _ControlsState extends State<_Controls> {
     );
   }
 }
+
+/// Shows what plays, below the first screen. A tap opens the library.
+class ListeningBar extends StatelessWidget {
+  const ListeningBar(this.reader, {required this.onTap, super.key});
+  final Reader reader;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: reader.listening,
+    builder: (context, now, _) => now == null
+        ? const SizedBox.shrink()
+        : Material(
+            color: Theme.of(context).colorScheme.surfaceContainer,
+            child: SafeArea(
+              top: false,
+              child: ListTile(
+                title: Text(
+                  now.recording.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(now.paused ? Icons.play_arrow : Icons.pause),
+                      tooltip: now.paused
+                          ? 'Resume the recording'
+                          : 'Pause the recording',
+                      onPressed: now.paused ? reader.play : reader.pause,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.stop),
+                      tooltip: 'Stop the recording',
+                      onPressed: reader.stopRecording,
+                    ),
+                  ],
+                ),
+                onTap: onTap,
+              ),
+            ),
+          ),
+  );
+}
+
+/// Asks before something is lost.
+Future<bool> ask(
+  BuildContext context,
+  String title,
+  String text,
+  String yes,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    ) ??
+    false;

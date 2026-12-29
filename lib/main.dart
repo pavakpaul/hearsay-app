@@ -94,6 +94,7 @@ class _HomePageState extends State<HomePage> {
 
   Reader get _reader => widget.reader;
   var _canSave = false;
+  late final StreamSubscription<String> _problems;
 
   void _choose({KokoroModel? model, int? threads, int? voice, bool? gpu}) {
     setState(() {
@@ -117,6 +118,11 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _reader.text.addListener(_showText);
+    _problems = _reader.problems.listen((problem) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(problem)));
+    });
     Reader.canSave().then((can) {
       if (mounted) setState(() => _canSave = can);
     });
@@ -128,6 +134,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _reader.text.removeListener(_showText);
+    _problems.cancel();
     _text.dispose();
     super.dispose();
   }
@@ -142,6 +149,17 @@ class _HomePageState extends State<HomePage> {
     if (shared == null || shared.trim().isEmpty || !mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     final quote = sharedQuote(shared);
+    if (_reader.making &&
+        !await ask(
+          context,
+          'Stop making the audio file?',
+          'Hearsay can\'t read this while it makes an audio file. What it has '
+              'made so far would be lost.',
+          'Stop and read',
+        )) {
+      _text.text = quote ?? shared; // for later
+      return;
+    }
     final link = quote == null ? findLink(shared) : null;
     // A longer text that only mentions a link is meant to be read itself.
     if (link != null && shared.length < link.toString().length + 400) {
@@ -153,7 +171,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _open(Uri link, {bool save = false}) async {
-    await _reader.stop();
+    await _reader.stopReading();
     if (!mounted) return;
     final found = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => PageReader(link, save: save)),
@@ -165,6 +183,12 @@ class _HomePageState extends State<HomePage> {
 
   /// It would come back over the progress when a page closes.
   void _hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
+
+  void _openLibrary() {
+    _hideKeyboard();
+    Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => LibraryPage(_reader)));
+  }
 
   Future<void> _save() async {
     _hideKeyboard();
@@ -196,12 +220,7 @@ class _HomePageState extends State<HomePage> {
             IconButton(
               icon: const Icon(Icons.library_music_outlined),
               tooltip: 'Library',
-              onPressed: () {
-                _hideKeyboard();
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => LibraryPage(_reader)),
-                );
-              },
+              onPressed: _openLibrary,
             ),
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -221,6 +240,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
+      bottomNavigationBar: ListeningBar(_reader, onTap: _openLibrary),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -270,7 +290,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
-                  onPressed: status.busy ? _reader.stop : null,
+                  onPressed: status.busy ? _reader.stopReading : null,
                   child: const Text('Stop'),
                 ),
               ],
@@ -284,9 +304,7 @@ class _HomePageState extends State<HomePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     TextButton.icon(
-                      onPressed: status.silent || status.recording != null
-                          ? null
-                          : _save,
+                      onPressed: status.silent ? null : _save,
                       icon: const Icon(Icons.download),
                       label: const Text('Save audio'),
                     ),

@@ -48,7 +48,6 @@ class ReadingStatus {
     this.paused = false,
     this.started = false,
     this.silent = false,
-    this.recording,
   });
 
   final String message;
@@ -58,8 +57,10 @@ class ReadingStatus {
   final bool paused;
   final bool started; // there is something to hear
   final bool silent; // only making an audio file
-  final Recording? recording; // it plays this, instead of reading a text
 }
+
+/// A recording that plays, maybe while an audio file is being made.
+typedef Listening = ({Recording recording, bool paused, bool started});
 
 /// How far ahead to make speech, in seconds of listening. Making all of a long page at once would heat
 /// the phone, and be wasted if you stop early.
@@ -68,8 +69,6 @@ const _stayAhead = 90.0;
 /// The GPU uses less battery but is slower, so it only takes over when this
 /// many seconds of speech are ready. Until then the CPU makes it.
 const _enoughForGpu = 12.0;
-
-const cantPlay = 'This recording can\'t be played. Was the file deleted?';
 
 const minSpeed = 0.5;
 const maxSpeed = 2.0;
@@ -81,22 +80,26 @@ const _rewindControl = MediaControl(
   action: MediaAction.rewind,
 );
 
+const _resume = 'resume';
+final _resumeControl = MediaControl.custom(
+  androidIcon: 'drawable/audio_service_play_arrow',
+  label: 'Resume',
+  name: _resume,
+);
+
 /// Makes and plays speech. Android keeps it running in the background, with
 /// controls on the lock screen and for headsets.
 class Reader extends BaseAudioHandler {
   Reader() {
     _player.playbackEventStream.listen(
       (_) => _publish(),
-      onError: (Object error) => _fail(error, _run),
+      onError: (Object error) => _playerFailed(error),
     );
-    _player.errorStream.listen((error) => _fail(error, _run));
+    _player.errorStream.listen(_playerFailed);
     _player.playingStream.listen((playing) {
       // A call or another app can also pause the speech.
-      if (_busy && _started && _paused == playing) {
-        _paused = !playing;
-        _show(status.value.message);
-      }
-      _publish();
+      if (_audible && _started && _paused == playing) _paused = !playing;
+      _refresh();
     });
   }
 
@@ -119,7 +122,15 @@ class Reader extends BaseAudioHandler {
     return reader;
   }
 
+  /// What is being read, or made into an audio file.
   final status = ValueNotifier(const ReadingStatus());
+
+  /// The recording that plays. Null if there is none.
+  final listening = ValueNotifier<Listening?>(null);
+
+  /// What went wrong with a recording.
+  Stream<String> get problems => _problems.stream;
+  final _problems = StreamController<String>.broadcast();
 
   /// The text that was last read, which may have come from another app.
   final text = ValueNotifier('');
@@ -159,18 +170,26 @@ class Reader extends BaseAudioHandler {
 
   var _run = 0; // changes when reading starts or stops
   Future<void> _last = Future.value(); // the previous reading, until it ends
-  var _busy = false;
+  var _busy = false; // reading, or making an audio file
   var _paused = false;
   var _interrupted = false; // paused by a call, until it ends
   var _ended = Completer<void>(); // when this reading is stopped
   var _started = false; // the player has something to play
   var _allMade = false;
   var _silent = false; // making an audio file without playing it
-  Recording? _recording; // what is playing, if it isn't being read
   var _saveAsked = false; // the reading is to be saved when it is all made
   Future<void>? _saving;
   _Made? _made; // the last speech that is complete, until the next reading
   final _seconds = <double>[]; // the length of each part
+
+  // A recording can play while an audio file is being made. The player is for
+  // one thing at a time, so _paused, _interrupted and _started are about the
+  // recording if there is one, and else about the reading.
+  Recording? _recording;
+  Completer<void>? _recordingEnded; // when it is stopped
+
+  /// Whether there is something to listen to, now or when it is ready.
+  bool get _audible => _recording != null || _busy && !_silent;
 
   static Future<File> _file(String name) async =>
       File(p.join((await getApplicationSupportDirectory()).path, name));
@@ -268,43 +287,83 @@ class Reader extends BaseAudioHandler {
       progress: progress,
       results: results ?? status.value.results,
       busy: _busy,
-      paused: _paused,
-      started: _started,
+      paused: _recording == null && _paused,
+      started: _recording == null && _started,
       silent: _silent,
-      recording: _recording,
     );
   }
 
+  /// Shows a change in what is playing.
+  void _refresh() {
+    if (_recording case final recording?) {
+      listening.value = (
+        recording: recording,
+        paused: _paused,
+        started: _started,
+      );
+    } else if (_busy) {
+      _show(status.value.message);
+    }
+    _publish();
+  }
+
+  // Not the text itself or the name of a recording, which may be private: this
+  // is on the lock screen.
+  MediaItem get _item => switch (_recording) {
+    final recording? => MediaItem(
+      id: 'recording-${recording.id}',
+      title: 'Playing a recording',
+      artist: 'Hearsay',
+      duration: recording.length,
+    ),
+    null => MediaItem(
+      id: _silent ? 'making' : 'reading',
+      title: _silent ? 'Making an audio file' : 'Reading aloud',
+      artist: 'Hearsay',
+    ),
+  };
+
   /// Tells Android what is going on.
   void _publish() {
+    if ((_busy || _recording != null) && mediaItem.value != _item) {
+      mediaItem.add(_item);
+    }
     final waiting =
         !_started ||
-        (_player.processingState == ProcessingState.completed && !_allMade);
+        (_recording == null &&
+            _player.processingState == ProcessingState.completed &&
+            !_allMade);
+    // Android may put the app to sleep when it is paused, but the audio file
+    // still has to be made. So it hears that something plays, with a button to
+    // go on instead of its own.
+    final working = _audible && _paused && making;
+    final toggle = !_paused
+        ? MediaControl.pause
+        : working
+        ? _resumeControl
+        : MediaControl.play;
     playbackState.add(
       PlaybackState(
         controls: [
-          if (_recording != null) ...[
-            _rewindControl,
-            _paused ? MediaControl.play : MediaControl.pause,
-          ] else if (!_silent) ...[
+          if (_audible) ...[
             MediaControl.skipToPrevious,
-            _paused ? MediaControl.play : MediaControl.pause,
+            toggle,
             MediaControl.skipToNext,
             _rewindControl,
           ],
           MediaControl.stop,
         ],
         systemActions: {if (_recording != null) MediaAction.seek},
-        androidCompactActionIndices: _silent ? const [0] : const [0, 1, 2],
-        processingState: !_busy
+        androidCompactActionIndices: _audible ? const [0, 1, 2] : const [0],
+        processingState: !_busy && _recording == null
             ? AudioProcessingState.idle
             : waiting
             ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
         // Android may not let speech go on after a call if it has seen a pause.
-        playing: _busy && (!_paused || _interrupted),
+        playing: !_audible ? _busy : !_paused || _interrupted || working,
         updatePosition: _player.position,
-        speed: speed.value,
+        speed: _paused ? 0 : speed.value,
         queueIndex: _player.currentIndex,
       ),
     );
@@ -312,26 +371,22 @@ class Reader extends BaseAudioHandler {
 
   Future<void> read(String text) => _start(text, silent: false);
 
-  /// Plays an audio file that was saved before, from where you stopped.
+  /// Plays an audio file that was saved before, from where you stopped. An audio
+  /// file that is being made goes on, but a reading ends.
   Future<void> playRecording(Recording recording) async {
-    final run = _newRun(busy: true);
+    if (_busy && !_silent) {
+      _newRun(busy: false);
+      saveStatus.value = null;
+      _show('Stopped.');
+      _deleteSpeech();
+    }
+    _endRecording();
+    final ended = (_recordingEnded = Completer()).future;
     _recording = recording;
-    saveStatus.value = null;
-    // Not the title, which is a part of the text: this is on the lock screen.
-    mediaItem.add(
-      MediaItem(
-        id: 'recording',
-        title: 'Playing a recording',
-        artist: 'Hearsay',
-        duration: recording.length,
-      ),
-    );
-    _show('Playing "${recording.title}".', results: '');
-    _publish();
-    final ended = _ended.future;
-    bool stopped() => run != _run;
+    _refresh();
+    bool stopped() => _recordingEnded?.future != ended;
     Timer? timer;
-    // It doesn't wait for the reading before it, which may still have to finish
+    // It doesn't wait for a reading before it, which may still have to finish
     // making or unpacking something.
     try {
       await _player.stop();
@@ -343,9 +398,7 @@ class Reader extends BaseAudioHandler {
       );
       if (stopped()) return;
       _started = true;
-      _allMade = true;
-      _show(status.value.message);
-      _publish();
+      _refresh();
       if (!_paused) unawaited(_player.play());
       // Android may close the app without a warning.
       timer = Timer.periodic(const Duration(seconds: 10), (_) => _keepPlace());
@@ -353,12 +406,52 @@ class Reader extends BaseAudioHandler {
         (event) => event.processingState == ProcessingState.completed,
       );
       await Future.any([finished, ended]);
-      if (!stopped()) await _end('Finished.');
-    } catch (error) {
-      await _fail(error, run);
+      if (!stopped()) await stopRecording();
+    } catch (_) {
+      if (!stopped()) await _failRecording();
     } finally {
       timer?.cancel();
     }
+  }
+
+  /// Nothing here may wait, as with [_newRun].
+  void _endRecording() {
+    if (_recording == null) return;
+    _keepPlace();
+    _recording = null;
+    _recordingEnded?.complete();
+    _recordingEnded = null;
+    _paused = false;
+    _interrupted = false;
+    _started = false;
+    listening.value = null;
+  }
+
+  Future<void> stopRecording() async {
+    if (_recording == null) return;
+    _endRecording();
+    _publish();
+    await _player.stop();
+    await _release();
+  }
+
+  /// Plays the next recording in the library, or an earlier one.
+  Future<void> _skipRecording(int by) async {
+    final from = _recording;
+    if (from == null) return;
+    final next = neighbour(await Recordings.list(), from.id, by);
+    if (next != null && _recording?.id == from.id) await playRecording(next);
+  }
+
+  Future<void> _failRecording() async {
+    await stopRecording();
+    _problems.add('This recording can\'t be played. Was the file deleted?');
+  }
+
+  /// Lets other apps play again, if nothing plays here.
+  Future<void> _release() async {
+    final session = await AudioSession.instance;
+    if (!_audible) await session.setActive(false);
   }
 
   /// Remembers where the recording is, to go on from there next time.
@@ -376,12 +469,12 @@ class Reader extends BaseAudioHandler {
   Duration? get length => _started ? _player.duration : null;
 
   /// Whether an audio file would be lost if something else started now.
-  bool get making => _silent || _saveAsked || _saving != null;
+  bool get making => _busy && (_silent || _saveAsked || _saving != null);
 
   /// Makes an audio file of [text], or of what is being read now.
   Future<void> save(String text) async {
     if (_busy) {
-      if (_recording != null || making) return;
+      if (making) return;
       _saveAsked = true;
       saveStatus.value = 'It will be saved when all parts are ready.';
       if (_allMade) _export();
@@ -394,6 +487,7 @@ class Reader extends BaseAudioHandler {
     final options = this.options;
     this.text.value = text;
     final made = _made;
+    if (!silent) _endRecording();
     final run = _newRun(busy: true);
     _silent = silent;
     _saveAsked = silent;
@@ -401,17 +495,9 @@ class Reader extends BaseAudioHandler {
     // It may have been read just now.
     if (silent && made != null && made.isFor(text, options)) _made = made;
     _seconds.clear();
-    // Not the text itself, which may be private: this is on the lock screen.
-    mediaItem.add(
-      MediaItem(
-        id: 'reading',
-        title: silent ? 'Making an audio file' : 'Reading aloud',
-        artist: 'Hearsay',
-      ),
-    );
     _show('Starting…', results: '');
     _publish();
-    await _player.stop();
+    if (_recording == null) await _player.stop();
     final reading = _last.then((_) => _read(text, options, run));
     _last = reading;
     await reading;
@@ -420,16 +506,16 @@ class Reader extends BaseAudioHandler {
   /// Ends the reading that is going on. Nothing here may wait, so that two
   /// readings can't get the same number.
   int _newRun({required bool busy}) {
-    _keepPlace();
     _ended.complete();
     _ended = Completer();
     _busy = busy;
-    _paused = false;
-    _interrupted = false;
-    _started = false;
+    if (_recording == null) {
+      _paused = false;
+      _interrupted = false;
+      _started = false;
+    }
     _allMade = false;
     _silent = false;
-    _recording = null;
     _saveAsked = false;
     _made = null;
     if (_saving != null) unawaited(_files.invokeMethod('cancel'));
@@ -444,9 +530,9 @@ class Reader extends BaseAudioHandler {
     if (keep) _made = made;
     _show(message);
     _publish();
-    await _player.stop();
+    if (_recording == null) await _player.stop();
     if (!keep) _deleteSpeech();
-    if (!_busy) await (await AudioSession.instance).setActive(false);
+    await _release();
   }
 
   /// The speech takes up space, and may be private.
@@ -466,26 +552,37 @@ class Reader extends BaseAudioHandler {
       Directory(p.join((await getTemporaryDirectory()).path, 'speech'));
 
   @override
-  Future<void> stop() => _end('Stopped.');
+  Future<void> stop() => _recording == null ? stopReading() : stopRecording();
+
+  /// Also stops making an audio file.
+  Future<void> stopReading() => _end('Stopped.');
+
+  /// The button of a headset.
+  @override
+  Future<void> click([MediaButton button = MediaButton.media]) =>
+      button == MediaButton.media && _paused ? play() : super.click(button);
+
+  @override
+  Future<void> customAction(String name, [Map<String, dynamic>? extras]) async {
+    if (name == _resume) await play();
+  }
 
   @override
   Future<void> pause() async {
-    if (!_busy || _silent) return;
+    if (!_audible) return;
     _paused = true;
     _interrupted = false;
-    _show(status.value.message);
-    _publish();
+    _refresh();
     _keepPlace();
     await _player.pause();
   }
 
   @override
   Future<void> play() async {
-    if (!_busy || _silent) return;
+    if (!_audible) return;
     _paused = false;
     _interrupted = false;
-    _show(status.value.message);
-    _publish();
+    _refresh();
     if (_started) unawaited(_player.play()); // completes when speech ends
   }
 
@@ -493,26 +590,25 @@ class Reader extends BaseAudioHandler {
   Future<void> _interrupt(AudioInterruptionEvent event) async {
     if (!event.begin) {
       if (_interrupted) await play();
-    } else if (_busy && !_silent && (!_paused || _interrupted)) {
+    } else if (_audible && (!_paused || _interrupted)) {
       _paused = true;
       // Otherwise the other app keeps the sound, and speech stays paused.
       _interrupted = event.type != AudioInterruptionType.unknown;
-      _show(status.value.message);
-      _publish();
+      _refresh();
       await _player.pause();
     }
   }
 
   @override
   Future<void> skipToNext() async {
+    if (_recording != null) return _skipRecording(1);
     if (_started && _player.hasNext) await _player.seekToNext();
   }
 
   @override
   Future<void> skipToPrevious() async {
+    if (_recording != null) return _skipRecording(-1);
     if (!_started) return;
-    // Starting again would lose your place in a long recording.
-    if (_recording != null) return rewind();
     if (_player.position.inSeconds < 3 && _player.hasPrevious) {
       await _player.seekToPrevious();
     } else {
@@ -557,13 +653,18 @@ class Reader extends BaseAudioHandler {
   // The app was swiped away from the recent apps.
   @override
   Future<void> onTaskRemoved() async {
-    if (_paused || !_busy) await stop();
+    if (_audible ? _paused : !_busy) await stop();
+  }
+
+  Future<void> _playerFailed(Object error) async {
+    if (_recording != null) return _failRecording();
+    // Making an audio file doesn't use the player.
+    if (_audible) await _fail(error, _run);
   }
 
   Future<void> _fail(Object error, int run) async {
     if (run != _run || !_busy) return;
     await _end(switch (error) {
-      _ when _recording != null => cantPlay,
       SocketException() ||
       TlsException() ||
       TimeoutException() ||

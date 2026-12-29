@@ -26,6 +26,32 @@ void main() {
     expect(decodePlaces(encodePlaces(places)), places);
   });
 
+  test('finds words in any order and case', () {
+    expect(isFound('The old Mill by the river', 'RIVER mill'), true);
+    expect(isFound('The old Mill by the river', 'mil'), true);
+    expect(isFound('The old Mill by the river', 'mill boat'), false);
+    expect(isFound('今朝は天気がとても良かった', '天気'), true);
+    expect(isFound('Anything', ''), true);
+  });
+
+  test('knows what comes next', () {
+    final all = [
+      for (final id in [9, 5, 2])
+        (
+          id: id,
+          uri: '',
+          title: '$id',
+          saved: DateTime(2026),
+          length: Duration.zero,
+        ),
+    ];
+    expect(neighbour(all, 9, 1)?.id, 5);
+    expect(neighbour(all, 2, -1)?.id, 5);
+    expect(neighbour(all, 9, -1), null);
+    expect(neighbour(all, 2, 1), null);
+    expect(neighbour(all, 7, 1), null); // it was deleted
+  });
+
   group('the library', () {
     late List<Map<String, Object>> files;
 
@@ -61,6 +87,24 @@ void main() {
       files = [];
       await open(tester);
       expect(find.textContaining('Nothing here yet'), findsOneWidget);
+    });
+
+    testWidgets('searches', (tester) async {
+      files = [
+        for (final (i, name) in ['A river.m4a', 'A mill.m4a'].indexed)
+          {'id': i, 'uri': '$i', 'name': name, 'saved': 0, 'length': 9000},
+      ];
+      await open(tester);
+      await tester.enterText(find.byType(TextField), 'mill');
+      await tester.pumpAndSettle();
+      expect(find.text('A mill'), findsOneWidget);
+      expect(find.text('A river'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'boat');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No recording has "boat"'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear the search'));
+      await tester.pumpAndSettle();
+      expect(find.text('A river'), findsOneWidget);
     });
 
     testWidgets('lists recordings and asks before deleting', (tester) async {

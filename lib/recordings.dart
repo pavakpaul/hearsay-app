@@ -98,6 +98,19 @@ Duration? placeToKeep(Duration position, Duration length) =>
     ? null
     : position;
 
+/// Whether a title has all words of a search, in any order.
+bool isFound(String title, String search) {
+  final lower = title.toLowerCase();
+  return search.toLowerCase().split(RegExp(r'\s+')).every(lower.contains);
+}
+
+/// The recording that comes [by] places after the one with [id].
+Recording? neighbour(List<Recording> all, int id, int by) {
+  final here = all.indexWhere((recording) => recording.id == id);
+  final there = here + by;
+  return here < 0 || there < 0 || there >= all.length ? null : all[there];
+}
+
 /// Such as 4:05 or 1:04:05.
 String clock(Duration time) {
   final parts = [
