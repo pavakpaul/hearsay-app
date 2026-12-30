@@ -216,7 +216,8 @@ bool HasHalfPrecision() {
       features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
       features.pNext = &storage;
       ask(gpus[i], &features);
-      found |= numbers.shaderFloat16 && storage.storageBuffer16BitAccess && storage.uniformAndStorageBuffer16BitAccess;
+      // Not uniformAndStorageBuffer16BitAccess: an Adreno 830 lacks it, and works.
+      found |= numbers.shaderFloat16 && features.features.shaderInt16 && storage.storageBuffer16BitAccess;
     }
   }
   if (destroy) destroy(instance, nullptr);

@@ -57,6 +57,26 @@ void main() {
     expect(ids(shown(all, only: {2}, keep: 9)), [9, 2]); // it plays
   });
 
+  testWidgets('the page stays above the buttons of Android', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+    addTearDown(tester.view.reset);
+    const page = Key('page');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: ListeningBar(Reader(), onTap: () {}),
+          body: const SafeArea(child: SizedBox.expand(key: page)),
+        ),
+      ),
+    );
+    expect(
+      tester.getBottomLeft(find.byKey(page)).dy,
+      tester.view.physicalSize.height - 48,
+    );
+  });
+
   group('the library', () {
     late List<Map<String, Object>> files;
 

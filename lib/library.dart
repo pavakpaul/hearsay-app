@@ -556,7 +556,8 @@ class ListeningBar extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: reader.listening,
     builder: (context, now, _) => now == null
-        ? const SizedBox.shrink()
+        // The page leaves it to this bar to stay above Android's buttons.
+        ? const SafeArea(top: false, child: SizedBox.shrink())
         : Material(
             color: Theme.of(context).colorScheme.surfaceContainer,
             child: SafeArea(
