@@ -446,7 +446,7 @@ class Reader extends BaseAudioHandler {
   Future<void> _skipRecording(int by) async {
     final from = _recording;
     if (from == null) return;
-    final next = neighbour(await Recordings.list(), from.id, by);
+    final next = await Recordings.next(from, by);
     if (next != null && _recording?.id == from.id) await playRecording(next);
   }
 

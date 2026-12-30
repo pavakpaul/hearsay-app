@@ -50,6 +50,11 @@ void main() {
     expect(neighbour(all, 9, -1), null);
     expect(neighbour(all, 2, 1), null);
     expect(neighbour(all, 7, 1), null); // it was deleted
+    List<int> ids(List<Recording> some) => [for (final one in some) one.id];
+    expect(ids(shown(all)), [9, 5, 2]);
+    expect(ids(shown(all, only: {2, 5})), [5, 2]);
+    expect(ids(shown(all, only: {2, 5}, search: '2')), [2]);
+    expect(ids(shown(all, only: {2}, keep: 9)), [9, 2]); // it plays
   });
 
   group('the library', () {
@@ -111,6 +116,51 @@ void main() {
       await tester.tap(find.byTooltip('Clear the search'));
       await tester.pumpAndSettle();
       expect(find.text('A river'), findsOneWidget);
+    });
+
+    testWidgets('shows only favorites', (tester) async {
+      files = [
+        for (final (i, name) in ['A river.m4a', 'A mill.m4a'].indexed)
+          {'id': i, 'uri': '$i', 'name': name, 'saved': 0, 'length': 9000},
+      ];
+      await open(tester);
+      Future<void> tap(Finder what) async {
+        await tester.tap(what);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Show only favorites'));
+      expect(find.textContaining('No favorites yet'), findsOneWidget);
+      await tap(find.byTooltip('Show all recordings'));
+      await tap(find.byTooltip('Add to favorites').first);
+      await tap(find.byTooltip('Show only favorites'));
+      expect(find.text('A river'), findsOneWidget);
+      expect(find.text('A mill'), findsNothing);
+      await tap(find.byTooltip('Remove from favorites'));
+      expect(find.text('A river'), findsNothing);
+      await tap(find.byTooltip('Show all recordings'));
+      expect(find.text('A river'), findsOneWidget);
+    });
+
+    testWidgets('opens the menu with a long press', (tester) async {
+      files = [
+        {'id': 1, 'uri': '1', 'name': 'Old.m4a', 'saved': 0, 'length': 9000},
+      ];
+      await open(tester);
+      await tester.longPress(find.text('Old'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+      await tester.tap(find.text('Add to favorites'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(await Recordings.favorites(), {1});
+      await Recordings.setFavorite(1, false);
     });
 
     testWidgets('renames', (tester) async {

@@ -14,13 +14,30 @@ typedef Recording = ({
   Duration length, // zero if Android doesn't know it yet
 });
 
-/// The audio files that this app has saved, and where you stopped listening.
+/// The audio files that this app has saved, where you stopped listening, and
+/// which ones are your favorites.
 /// Android keeps the list, so files that are deleted elsewhere disappear.
 abstract final class Recordings {
   static const _files = MethodChannel('hearsay/save');
 
   /// Recordings that were swiped away, and can still be brought back.
   static final leaving = <int>{};
+
+  /// What the library shows. Next and previous follow it.
+  static var search = '';
+  static var onlyFavorites = false;
+
+  /// The recording that the library shows [by] places after this one.
+  static Future<Recording?> next(Recording from, int by) async => neighbour(
+    shown(
+      await list(),
+      search: search,
+      only: onlyFavorites ? await favorites() : null,
+      keep: from.id,
+    ),
+    from.id,
+    by,
+  );
 
   /// The newest first.
   static Future<List<Recording>> list() async {
@@ -58,20 +75,34 @@ abstract final class Recordings {
   static Future<void> delete(Recording recording) async {
     await _files.invokeMethod<void>('delete', {'uri': recording.uri});
     await setPlace(recording.id, null);
+    await setFavorite(recording.id, false);
   }
 
   static Map<int, Duration>? _places;
 
-  static Future<File> _file() async => File(
-    p.join((await getApplicationSupportDirectory()).path, 'places.json'),
-  );
+  static Set<int>? _favorites;
+
+  static Future<File> _file(String name) async =>
+      File(p.join((await getApplicationSupportDirectory()).path, name));
+
+  static Future<void> _write(String name, String json) async {
+    try {
+      // Renamed, so that it is never half written.
+      final file = await _file(name);
+      File('${file.path}.new')
+        ..writeAsStringSync(json, flush: true)
+        ..renameSync(file.path);
+    } on FileSystemException {
+      // Then it is only remembered until the app restarts.
+    }
+  }
 
   /// Where you stopped listening, for each recording that you didn't finish.
   static Future<Map<int, Duration>> places() async {
     if (_places case final places?) return places;
     var places = <int, Duration>{};
     try {
-      places = decodePlaces(await (await _file()).readAsString());
+      places = decodePlaces(await (await _file('places.json')).readAsString());
     } catch (_) {
       // Nothing has been saved yet, or it can't be read.
     }
@@ -86,15 +117,25 @@ abstract final class Recordings {
     } else {
       places[id] = place;
     }
+    await _write('places.json', encodePlaces(places));
+  }
+
+  static Future<Set<int>> favorites() async {
+    if (_favorites case final favorites?) return favorites;
+    var favorites = <int>{};
     try {
-      // Renamed, so that it is never half written.
-      final file = await _file();
-      File('${file.path}.new')
-        ..writeAsStringSync(encodePlaces(places), flush: true)
-        ..renameSync(file.path);
-    } on FileSystemException {
-      // Then it is only remembered until the app restarts.
+      final json = await (await _file('favorites.json')).readAsString();
+      favorites = (jsonDecode(json) as List).cast<int>().toSet();
+    } catch (_) {
+      // Nothing has been saved yet, or it can't be read.
     }
+    return _favorites ??= favorites;
+  }
+
+  static Future<void> setFavorite(int id, bool favorite) async {
+    final favorites = await Recordings.favorites();
+    if (!(favorite ? favorites.add(id) : favorites.remove(id))) return;
+    await _write('favorites.json', jsonEncode(favorites.toList()));
   }
 }
 
@@ -121,6 +162,21 @@ bool isFound(String title, String search) {
   final lower = title.toLowerCase();
   return search.toLowerCase().split(RegExp(r'\s+')).every(lower.contains);
 }
+
+/// The recordings that match a search and are in [only], if that is given.
+/// The one with the id [keep] always stays.
+List<Recording> shown(
+  List<Recording> all, {
+  String search = '',
+  Set<int>? only,
+  int? keep,
+}) => [
+  for (final recording in all)
+    if (recording.id == keep ||
+        isFound(recording.title, search) &&
+            (only == null || only.contains(recording.id)))
+      recording,
+];
 
 /// The recording that comes [by] places after the one with [id].
 Recording? neighbour(List<Recording> all, int id, int by) {

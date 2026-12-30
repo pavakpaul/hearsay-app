@@ -22,6 +22,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   List<Recording>? _all; // null until they are found
   var _places = const <int, Duration>{};
+  var _favorites = const <int>{};
   String? _problem;
   int? _playing;
   final _search = TextEditingController();
@@ -43,6 +44,7 @@ class _LibraryPageState extends State<LibraryPage> {
     _reader.saveStatus.removeListener(_find);
     _reader.listening.removeListener(_changed);
     _search.dispose();
+    Recordings.search = '';
     super.dispose();
   }
 
@@ -58,11 +60,15 @@ class _LibraryPageState extends State<LibraryPage> {
     if (!mounted) return;
     try {
       final all = await Recordings.list();
-      final places = Map.of(await Recordings.places());
+      final (places, favorites) = await (
+        Recordings.places(),
+        Recordings.favorites(),
+      ).wait;
       if (!mounted) return;
       setState(() {
         _all = all;
-        _places = places;
+        _places = Map.of(places);
+        _favorites = Set.of(favorites);
         _problem = null;
       });
     } on PlatformException catch (error) {
@@ -93,6 +99,13 @@ class _LibraryPageState extends State<LibraryPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _star(Recording recording) async {
+    final favorite = !_favorites.contains(recording.id);
+    await Recordings.setFavorite(recording.id, favorite);
+    final favorites = Set.of(await Recordings.favorites());
+    if (mounted) setState(() => _favorites = favorites);
   }
 
   Future<void> _rename(Recording recording) async {
@@ -202,38 +215,65 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
+  List<Recording> _shown({int? keep}) => shown(
+    _all ?? const [],
+    search: Recordings.search,
+    only: Recordings.onlyFavorites ? _favorites : null,
+    keep: keep,
+  );
+
   bool _isLast(Recording recording, int by) =>
-      neighbour(_all ?? const [], recording.id, by) == null;
+      neighbour(_shown(keep: recording.id), recording.id, by) == null;
+
+  void _searched() => setState(() => Recordings.search = _search.text.trim());
 
   Widget _searchBox() => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-    child: TextField(
-      controller: _search,
-      textInputAction: TextInputAction.search,
-      onChanged: (_) => setState(() {}),
-      decoration: InputDecoration(
-        border: const OutlineInputBorder(),
-        isDense: true,
-        hintText: 'Search',
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.clear),
-                tooltip: 'Clear the search',
-                onPressed: () => setState(_search.clear),
-              ),
-      ),
+    padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+    child: Row(
+      spacing: 4,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _search,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => _searched(),
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              isDense: true,
+              hintText: 'Search',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Clear the search',
+                      onPressed: () {
+                        _search.clear();
+                        _searched();
+                      },
+                    ),
+            ),
+          ),
+        ),
+        IconButton.filledTonal(
+          isSelected: Recordings.onlyFavorites,
+          icon: const Icon(Icons.star_border),
+          selectedIcon: const Icon(Icons.star),
+          tooltip: Recordings.onlyFavorites
+              ? 'Show all recordings'
+              : 'Show only favorites',
+          onPressed: () => setState(
+            () => Recordings.onlyFavorites = !Recordings.onlyFavorites,
+          ),
+        ),
+      ],
     ),
   );
 
   Widget _list(Listening? now) {
     final all = _all;
-    final search = _search.text.trim();
-    final found = [
-      for (final recording in all ?? const <Recording>[])
-        if (isFound(recording.title, search)) recording,
-    ];
+    final search = Recordings.search;
+    final found = _shown();
     if (_problem == null && all == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -245,7 +285,12 @@ class _LibraryPageState extends State<LibraryPage> {
             _problem != null
                 ? 'The recordings can\'t be shown: $_problem'
                 : all!.isNotEmpty
-                ? 'No recording has "$search" in its name.'
+                ? !Recordings.onlyFavorites
+                      ? 'No recording has "$search" in its name.'
+                      : search.isNotEmpty
+                      ? 'No favorite has "$search" in its name.'
+                      : 'No favorites yet. Show all recordings, and tap the '
+                            'star next to one to add it.'
                 : 'Nothing here yet.\n\n'
                       'Paste a text or link on the first screen and tap Save '
                       'audio. When it is ready, you can listen to it here.',
@@ -259,7 +304,12 @@ class _LibraryPageState extends State<LibraryPage> {
         final recording = found[i];
         final current = now?.recording.id == recording.id;
         final playing = current && !now!.paused;
+        final favorite = _favorites.contains(recording.id);
         final colors = Theme.of(context).colorScheme;
+        final menu =
+            GlobalObjectKey<
+              PopupMenuButtonState<Future<void> Function(Recording)>
+            >(recording.id);
         return Dismissible(
           key: ValueKey(recording.id),
           direction: DismissDirection.endToStart,
@@ -282,14 +332,39 @@ class _LibraryPageState extends State<LibraryPage> {
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(_about(recording, current: current)),
-            trailing: PopupMenuButton<Future<void> Function(Recording)>(
-              tooltip: 'More',
-              onSelected: (action) => action(recording),
-              itemBuilder: (_) => [
-                PopupMenuItem(value: _rename, child: const Text('Rename')),
-                PopupMenuItem(value: _delete, child: const Text('Delete')),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  isSelected: favorite,
+                  icon: const Icon(Icons.star_border),
+                  selectedIcon: const Icon(Icons.star),
+                  tooltip: favorite
+                      ? 'Remove from favorites'
+                      : 'Add to favorites',
+                  onPressed: () => _star(recording),
+                ),
+                PopupMenuButton<Future<void> Function(Recording)>(
+                  key: menu,
+                  tooltip: 'More',
+                  onSelected: (action) => action(recording),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: _star,
+                      child: Text(
+                        favorite ? 'Remove from favorites' : 'Add to favorites',
+                      ),
+                    ),
+                    PopupMenuItem(value: _rename, child: const Text('Rename')),
+                    PopupMenuItem(value: _delete, child: const Text('Delete')),
+                  ],
+                ),
               ],
             ),
+            onLongPress: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              menu.currentState?.showButtonMenu();
+            },
             onTap: () {
               FocusManager.instance.primaryFocus?.unfocus();
               _play(recording);
